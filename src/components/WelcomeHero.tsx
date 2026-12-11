@@ -462,7 +462,7 @@ function HomeDemo({ locale }: { locale: Locale }) {
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: 1.15, duration: 0.45 }}
-      className="w-full max-w-4xl mx-auto"
+      className="w-full max-w-2xl mx-auto"
     >
       <div className="rounded-2xl border border-zinc-200/60 dark:border-zinc-800/40 aspect-[16/10] overflow-hidden bg-zinc-950 shadow-lg">
         <video
