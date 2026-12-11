@@ -15,7 +15,7 @@ Ask once. Four models answer on their own first, then argue if you add rounds. Y
 [![Claude](https://img.shields.io/badge/Claude-Anthropic-F97316?logo=anthropic&logoColor=white)](https://anthropic.com/)
 [![GPT](https://img.shields.io/badge/GPT-OpenAI-10B981?logo=openai&logoColor=white)](https://openai.com/)
 
-https://github.com/user-attachments/assets/28976deb-e527-44ec-b281-858a53c25793
+https://github.com/user-attachments/assets/e0c4138f-2d08-4616-be0d-7ab671155326
 
 ---
 
