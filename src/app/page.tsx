@@ -462,7 +462,6 @@ function ChatPageContent() {
           })
         )
 
-        // afterMessageIndex was captured before the analyzing-divider strip below; look up on rawMessages.
         for (const verdict of thread.verdicts) {
           const verdictMsg = rawMessages.find(
             (m, i) => m.sender === "verdict" && i >= verdict.afterMessageIndex
@@ -482,14 +481,13 @@ function ChatPageContent() {
           }
         }
 
-        // Strip stale analyzing dividers - they persist in DB but are always stale on a loaded thread.
-        const messages: Message[] = rawMessages.filter(
-          (m) =>
-            !(
-              m.sender === "system" &&
-              (m.content === SYSTEM_MESSAGES.analyzing("en") ||
-                m.content === SYSTEM_MESSAGES.analyzing("ko"))
-            )
+        // Blank stale analyzing dividers, never drop them: saves use the array index as orderIndex.
+        const messages: Message[] = rawMessages.map((m) =>
+          m.sender === "system" &&
+          (m.content === SYSTEM_MESSAGES.analyzing("en") ||
+            m.content === SYSTEM_MESSAGES.analyzing("ko"))
+            ? { ...m, content: "" }
+            : m
         )
 
         // Find the last verdict for the state
