@@ -22,7 +22,7 @@ import {
 } from "@/lib/providers/gemini"
 import { generateClaudeVerdict } from "@/lib/providers/claude"
 import { generateGptVerdict } from "@/lib/providers/gpt"
-import { generatePerplexityVerdict } from "@/lib/providers/perplexity"
+import { PERPLEXITY_JSON_RULE, generatePerplexityVerdict } from "@/lib/providers/perplexity"
 import { redactSecrets } from "@/lib/redact-secrets"
 import {
   buildConsensusProviderOrder,
@@ -295,7 +295,8 @@ export async function POST(req: NextRequest) {
               releaseHostSpend,
               tryReserveHostSpend,
             } = await import("@/lib/host-spend")
-            const tokens = estimateTokens(verdictPrompt + userPrompt)
+            const added = candidate.provider === "perplexity" ? PERPLEXITY_JSON_RULE : ""
+            const tokens = estimateTokens(verdictPrompt + added + userPrompt)
             if (tokens > MAX_HOST_PROMPT_TOKENS) throw new Error("prompt_too_long")
             const { authEnabled, requireUserKeys } = await import("@/lib/deploy-config")
             const { isValidAccessCode } = await import("@/lib/server-provider-keys")

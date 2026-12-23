@@ -297,6 +297,26 @@ describe("long chats on the host's keys", () => {
     expect(db.spend.centsUsed).toBe(total)
   })
 
+  it("a Perplexity verdict counts the JSON rule sent with it", async () => {
+    vi.stubEnv("GEMINI_API_KEY", "")
+    vi.stubEnv("ANTHROPIC_API_KEY", "")
+    vi.stubEnv("OPENAI_API_KEY", "")
+    const at = async (letters: number) => {
+      sent = []
+      db.spend.centsUsed = 0
+      const content = "가".repeat(letters)
+      const { status } = await verdictFor(
+        messages.map((m) => (m.sender === "claude" ? { ...m, content } : m))
+      )
+      return { status, tokens: sent[0]?.tokens, cents: db.spend.centsUsed }
+    }
+    const rest = (await at(1_000)).tokens - 1_000
+    expect(await at(20_000 - rest)).toEqual({ status: 500, tokens: 20_000, cents: 6 })
+    expect(await at(20_001 - rest)).toEqual({ status: 500, tokens: 20_001, cents: 7 })
+    expect(await at(200_000 - rest)).toMatchObject({ status: 500, tokens: 200_000 })
+    expect(await at(200_001 - rest)).toEqual({ status: 413, tokens: undefined, cents: 0 })
+  })
+
   it("a refund gives back all that was reserved", async () => {
     signIn()
     db.spend.centsUsed = 100
