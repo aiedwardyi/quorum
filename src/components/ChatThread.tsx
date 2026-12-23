@@ -6,6 +6,7 @@ import ChatBubble from "@/components/ChatBubble"
 import WelcomeHero from "@/components/WelcomeHero"
 import { SYSTEM_MESSAGES } from "@/hooks/useDebateEngine"
 import { answersByVerdict } from "@/lib/verdict-answers"
+import { holdAtTop } from "@/lib/verdict-scroll"
 
 export default function ChatThread({
   messages,
@@ -31,6 +32,9 @@ export default function ChatThread({
   // When true, the ResizeObserver follow-scroll yields to the verdict
   // scroll logic so it doesn't chase the SummaryCard to the bottom.
   const verdictScrollActiveRef = useRef(false)
+  // A verdict card taller than the screen stays at the top while the answers
+  // above it fold, until the reader scrolls. Safari would slide past it.
+  const heldVerdictRef = useRef<HTMLElement | null>(null)
 
   const hasMessages = messages.length > 0 || (typingModels && typingModels.length > 0)
 
@@ -86,6 +90,7 @@ export default function ChatThread({
       const currContentH = content.offsetHeight
       if (currContentH <= prevContentH) {
         prevContentH = currContentH
+        if (heldVerdictRef.current) holdAtTop(main, heldVerdictRef.current)
         return
       }
       // The gate has to use the PRE-growth distance from the bottom,
@@ -111,8 +116,14 @@ export default function ChatThread({
       }
     })
     ro.observe(content)
+    const release = () => {
+      heldVerdictRef.current = null
+    }
+    const readerMoves = ["wheel", "touchmove", "pointerdown", "keydown"]
+    readerMoves.forEach((e) => window.addEventListener(e, release, { passive: true }))
     return () => {
       ro.disconnect()
+      readerMoves.forEach((e) => window.removeEventListener(e, release))
       main.style.scrollBehavior = prevScrollBehavior
     }
   }, [hasMessages])
@@ -136,6 +147,7 @@ export default function ChatThread({
       const SCROLL_SETTLE_MS = 800
       const cardFits = verdictEl.offsetHeight <= main.clientHeight - 40
       verdictScrollActiveRef.current = true
+      heldVerdictRef.current = cardFits ? null : verdictEl
       verdictEl.scrollIntoView({ behavior: "smooth", block: cardFits ? "end" : "start" })
       const timerId = setTimeout(() => {
         verdictScrollActiveRef.current = false
@@ -143,6 +155,7 @@ export default function ChatThread({
       return () => {
         clearTimeout(timerId)
         verdictScrollActiveRef.current = false
+        heldVerdictRef.current = null
       }
     }
 
