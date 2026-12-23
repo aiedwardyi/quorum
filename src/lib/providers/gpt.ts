@@ -17,12 +17,12 @@ function buildThread(messages: Message[]): string {
   return messages.map((m) => `[${m.displayName}]: ${m.content}`).join("\n\n")
 }
 
-// Sol rejects reasoning_effort none/minimal; low is its floor.
-export function gptModelParams(thinkHard: boolean, maxTokens: number) {
+// Sol rejects reasoning_effort none/minimal; low, its floor, is for a visitor's own key.
+export function gptModelParams(thinkHard: boolean, maxTokens: number, ownKey = false) {
   return thinkHard
     ? {
         model: "gpt-6.2-sol",
-        reasoning_effort: "low" as const,
+        reasoning_effort: ownKey ? ("low" as const) : ("high" as const),
         max_completion_tokens: maxTokens,
       }
     : {
@@ -53,7 +53,7 @@ export async function* streamGPT(
 ): AsyncGenerator<string> {
   const client = getClient(userApiKey)
   const thread = buildThread(messages)
-  const params = gptModelParams(thinkHard, maxTokens)
+  const params = gptModelParams(thinkHard, maxTokens, Boolean(userApiKey))
   const userContent = `Here is the discussion so far:\n\n${thread}\n\nPlease respond to the discussion above.`
   const usage = streamUsage(params.model, systemPrompt + userContent, onUsage)
 

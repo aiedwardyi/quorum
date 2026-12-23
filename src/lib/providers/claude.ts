@@ -51,13 +51,13 @@ export function buildClaudeContent(messages: Message[]): Anthropic.ContentBlockP
   })
 }
 
-// Opus 5.6 can't turn thinking off; low effort keeps it light.
-export function claudeModelParams(thinkHard: boolean) {
+// Opus 5.6 can't turn thinking off; low effort keeps it light on a visitor's own key.
+export function claudeModelParams(thinkHard: boolean, ownKey = false) {
   return thinkHard
     ? {
         model: "claude-opus-5-6",
         thinking: { type: "adaptive" as const },
-        output_config: { effort: "low" as const },
+        output_config: { effort: ownKey ? ("low" as const) : ("high" as const) },
       }
     : {
         model: "claude-haiku-5-5",
@@ -86,7 +86,7 @@ export async function* streamClaude(
   onUsage?: UsageSink
 ): AsyncGenerator<string> {
   const client = getClient(userApiKey)
-  const params = claudeModelParams(thinkHard)
+  const params = claudeModelParams(thinkHard, Boolean(userApiKey))
   const content = buildClaudeContent(messages)
   const usage = streamUsage(
     params.model,

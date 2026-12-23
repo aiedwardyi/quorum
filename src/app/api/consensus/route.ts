@@ -300,12 +300,12 @@ export async function POST(req: NextRequest) {
             if (tokens > MAX_HOST_PROMPT_TOKENS) throw new Error("prompt_too_long")
             const { authEnabled, requireUserKeys } = await import("@/lib/deploy-config")
             const { isValidAccessCode } = await import("@/lib/server-provider-keys")
-            const cents = estimateHostCallCents(
-              candidate.provider,
-              1,
-              thinkHard && candidate.provider === "gemini",
-              { model: hostModel(candidate.provider), tokens }
-            )
+            // Light thinking makes a Gemini verdict cost up to twice a normal one.
+            const units = thinkHard && candidate.provider === "gemini" ? 2 : 1
+            const cents = estimateHostCallCents(candidate.provider, units, false, {
+              model: hostModel(candidate.provider),
+              tokens,
+            })
             const reserved = await tryReserveHostSpend(cents)
             if (!reserved.ok) throw new Error("host_budget_exceeded")
             if (requireUserKeys() && !isValidAccessCode(requestAccessCode) && authEnabled()) {

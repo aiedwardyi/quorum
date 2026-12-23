@@ -75,12 +75,17 @@ describe("think hard model routing", () => {
     expect(params.max_tokens).toBe(2048)
   })
 
-  it("on: Claude runs Opus 5.6 with light adaptive thinking", async () => {
-    await drain(streamClaude("sys", messages, undefined, 10240, "k", true))
+  it.each([
+    ["the host's key", undefined, "high"],
+    ["a visitor's own key", "k", "low"],
+  ])("on: Claude runs Opus 5.6 on %s", async (_name, key, effort) => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "host-key")
+    await drain(streamClaude("sys", messages, undefined, 10240, key, true))
+    vi.unstubAllEnvs()
     const params = anthropicCreateMock.mock.calls[0][0]
     expect(params.model).toBe("claude-opus-5-6")
     expect(params.thinking).toEqual({ type: "adaptive" })
-    expect(params.output_config).toEqual({ effort: "low" })
+    expect(params.output_config).toEqual({ effort })
     expect(claudeModelParams(true).model).toBe("claude-opus-5-6")
   })
 
@@ -114,11 +119,16 @@ describe("think hard model routing", () => {
     expect(params.response_format).toEqual({ type: "json_object" })
   })
 
-  it("on: GPT runs gpt-6.2-sol at its lowest reasoning effort", async () => {
-    await drain(streamGPT("sys", messages, undefined, 10240, "k", true))
+  it.each([
+    ["the host's key", undefined, "high"],
+    ["a visitor's own key", "k", "low"],
+  ])("on: GPT runs gpt-6.2-sol on %s", async (_name, key, effort) => {
+    vi.stubEnv("OPENAI_API_KEY", "host-key")
+    await drain(streamGPT("sys", messages, undefined, 10240, key, true))
+    vi.unstubAllEnvs()
     const params = openaiCreateMock.mock.calls[0][0]
     expect(params.model).toBe("gpt-6.2-sol")
-    expect(params.reasoning_effort).toBe("low")
+    expect(params.reasoning_effort).toBe(effort)
     expect(params.max_completion_tokens).toBe(10240)
     expect(params).not.toHaveProperty("max_tokens")
     expect(gptModelParams(false, 1).model).toBe("gpt-6-luna")
@@ -189,6 +199,7 @@ describe("think hard model routing", () => {
     }
     vi.stubEnv("GEMINI_API_KEY", "host-key")
     await drain(streamGemini("sys", messages))
+    await drain(streamGemini("sys", messages, undefined, 2048, undefined, true))
     vi.unstubAllEnvs()
     const verdict = { apiKey: "k", systemPrompt: "sys", userPrompt: "user" }
     await generateClaudeVerdict(verdict)
@@ -207,7 +218,8 @@ describe("think hard model routing", () => {
     warn.mockRestore()
 
     expect(sent).toContain("gemini-helium")
-    expect(sent).toHaveLength(14)
+    expect(sent).toContain("gemini-4-neon")
+    expect(sent).toHaveLength(15)
     expect(sent.filter((model) => !Object.hasOwn(MODEL_PRICES, model))).toEqual([])
   })
 

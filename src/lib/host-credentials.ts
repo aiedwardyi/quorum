@@ -3,6 +3,7 @@ import type { Provider } from "@/types"
 import {
   GEMINI_HOST_KEY_MODEL,
   GEMINI_MODEL,
+  GEMINI_THINK_HARD_MODEL,
   getConfiguredGeminiApiKey,
 } from "@/lib/providers/gemini"
 import { hasRealVertexProject } from "@/lib/vertex-config"
@@ -11,7 +12,8 @@ import { hasRealVertexProject } from "@/lib/vertex-config"
 export function hostModel(provider: Provider, thinkHard = false): string {
   switch (provider) {
     case "gemini":
-      return getConfiguredGeminiApiKey() ? GEMINI_HOST_KEY_MODEL : GEMINI_MODEL
+      if (!getConfiguredGeminiApiKey()) return GEMINI_MODEL
+      return thinkHard ? GEMINI_THINK_HARD_MODEL : GEMINI_HOST_KEY_MODEL
     case "claude":
       return thinkHard ? "claude-opus-5-6" : "claude-haiku-5-5"
     case "gpt":

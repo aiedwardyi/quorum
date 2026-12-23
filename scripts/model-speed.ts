@@ -246,16 +246,16 @@ const geminiSlot = (rows: GeminiRow[], verdict = false, extra: Record<string, un
   })),
 })
 
-const OPUS_THINKING = { thinking: { type: "adaptive" }, output_config: { effort: "low" } }
-const SOL_LIMITS = { max_completion_tokens: THINK_HARD_MAX_TOKENS, reasoning_effort: "low" }
+const OPUS_THINKING = { thinking: { type: "adaptive" }, output_config: { effort: "high" } }
+const SOL_LIMITS = { max_completion_tokens: THINK_HARD_MAX_TOKENS, reasoning_effort: "high" }
 
 // First candidate = the model in use, so its first error stops the run.
 const SLOTS: Record<string, { name: string; candidates: Candidate[] }> = {
   claude: {
     name: "Claude",
     candidates: [
-      { label: "claude-opus-5-6 effort low", run: claude("claude-opus-5-6", OPUS_THINKING) },
-      { label: "claude-opus-5-5 effort low (old)", run: claude("claude-opus-5-5", OPUS_THINKING) },
+      { label: "claude-opus-5-6 effort high", run: claude("claude-opus-5-6", OPUS_THINKING) },
+      { label: "claude-opus-5-5 effort high (old)", run: claude("claude-opus-5-5", OPUS_THINKING) },
     ],
   },
   gpt: {
@@ -271,8 +271,8 @@ const SLOTS: Record<string, { name: string; candidates: Candidate[] }> = {
   "gpt-think": {
     name: "GPT",
     candidates: [
-      { label: "gpt-6.2-sol effort low", run: gpt("gpt-6.2-sol", SOL_LIMITS) },
-      { label: "gpt-6.1-sol effort low (old)", run: gpt("gpt-6.1-sol", SOL_LIMITS) },
+      { label: "gpt-6.2-sol effort high", run: gpt("gpt-6.2-sol", SOL_LIMITS) },
+      { label: "gpt-6.1-sol effort high (old)", run: gpt("gpt-6.1-sol", SOL_LIMITS) },
     ],
   },
   "gpt-verdict": {
