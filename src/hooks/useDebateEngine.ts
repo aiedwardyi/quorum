@@ -15,9 +15,13 @@ import { cleanResponse, sanitizeHeadings } from "@/lib/clean-response"
 import { hasDirectUrlReference, prioritizePerplexity } from "@/lib/url-access"
 import { waitForDrain } from "@/lib/drain-registry"
 import {
+  CANCELLED_NOTICE,
   getApiKeyPromptMessage,
   getBudgetExceededMessage,
+  getEmptyReplyMessage,
   getMissingApiKeyMessage,
+  getProviderConfigMessage,
+  getTimedOutMessage,
   parse402FromResponse,
 } from "@/lib/api-key-errors"
 import { getClientKey, getAccessCode, isFirstRunKeyless } from "@/lib/client-api-keys"
@@ -80,14 +84,9 @@ export const SYSTEM_MESSAGES = {
     locale === "ko"
       ? "AI가 잠시 한도에 걸렸어요. 몇 초 기다렸다가 다시 보내 주세요."
       : "The AI hit a temporary rate limit. Wait a few seconds and send again.",
-  emptyResponse: (locale: Locale, provider: Provider) =>
-    locale === "ko"
-      ? `${DISPLAY_NAMES[provider]}가 이번 라운드에 답하지 못했어요.`
-      : `${DISPLAY_NAMES[provider]} couldn't reply this round.`,
+  emptyResponse: (locale: Locale, provider: Provider) => getEmptyReplyMessage(provider, locale),
   providerConfigError: (locale: Locale, provider: Provider) =>
-    locale === "ko"
-      ? `${DISPLAY_NAMES[provider]}를 시작하지 못했어요. Vertex 자격 증명 JSON이 잘못됐거나 잘렸습니다. .env.local의 GOOGLE_APPLICATION_CREDENTIALS_JSON을 한 줄로 쓰거나 작은따옴표로 감싸 주세요.`
-      : `${DISPLAY_NAMES[provider]} couldn't start: Vertex credentials JSON is invalid or truncated. Put GOOGLE_APPLICATION_CREDENTIALS_JSON on one line, or wrap the JSON in single quotes.`,
+    getProviderConfigMessage(provider, locale),
   missingApiKey: (locale: Locale, provider: Provider) => getMissingApiKeyMessage(provider, locale),
   missingConsensusKey: (locale: Locale, signedIn = false) => {
     if (authEnabled() && !signedIn) {
@@ -701,7 +700,7 @@ export function useDebateEngine(config: {
             // Release the unused stream so we don't keep the upstream connection
             // open after a newer session has taken over.
             if (!controller.signal.aborted) controller.abort()
-            failPlaceholder("Response cancelled.")
+            failPlaceholder(CANCELLED_NOTICE)
             return null
           }
 
@@ -754,7 +753,7 @@ export function useDebateEngine(config: {
           // If loop exited due to stop/session change, don't overwrite newer state
           if (cancelled) {
             if (isEmptyProviderReply(fullContent, false)) {
-              failPlaceholder("Response cancelled.")
+              failPlaceholder(CANCELLED_NOTICE)
             }
             clearTypingIfCurrentSession()
             return null
@@ -782,7 +781,7 @@ export function useDebateEngine(config: {
               sessionIdRef.current === sessionId && !stopRef.current && !stoppingRef.current
             if (wasTimeout && thinkHard) return THINK_HARD_FAILED
             clearTypingIfCurrentSession()
-            const msg = wasTimeout ? `${DISPLAY_NAMES[provider]} timed out.` : "Response cancelled."
+            const msg = wasTimeout ? getTimedOutMessage(provider) : CANCELLED_NOTICE
             logDebate("callModel:abort", { provider, wasTimeout })
             failPlaceholder(msg)
             return null
@@ -808,7 +807,7 @@ export function useDebateEngine(config: {
             logDebate("callModel:fast-fallback", { provider })
             if (stopRef.current || sessionIdRef.current !== sessionId) {
               clearTypingIfCurrentSession()
-              failPlaceholder("Response cancelled.")
+              failPlaceholder(CANCELLED_NOTICE)
               return null
             }
             // A partial think-hard answer is replaced, never appended to.

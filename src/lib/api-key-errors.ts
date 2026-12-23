@@ -1,4 +1,4 @@
-/** User-facing error messages and response parsing for missing API keys. */
+/** User-facing notices for missing API keys and failed answers, and 402 response parsing. */
 import type { Provider } from "@/types"
 import type { Locale } from "@/types"
 
@@ -10,6 +10,43 @@ const PROVIDER_NAMES: Record<Provider, string> = {
 }
 
 const PROVIDERS = new Set<Provider>(Object.keys(PROVIDER_NAMES) as Provider[])
+
+/* ---- Notices shown in place of an answer ---- */
+
+export const CANCELLED_NOTICE = "Response cancelled."
+
+export function getTimedOutMessage(provider: Provider): string {
+  return `${PROVIDER_NAMES[provider]} timed out.`
+}
+
+export function getEmptyReplyMessage(provider: Provider, locale: Locale = "en"): string {
+  return locale === "ko"
+    ? `${PROVIDER_NAMES[provider]}가 이번 라운드에 답하지 못했어요.`
+    : `${PROVIDER_NAMES[provider]} couldn't reply this round.`
+}
+
+export function getProviderConfigMessage(provider: Provider, locale: Locale = "en"): string {
+  return locale === "ko"
+    ? `${PROVIDER_NAMES[provider]}를 시작하지 못했어요. Vertex 자격 증명 JSON이 잘못됐거나 잘렸습니다. .env.local의 GOOGLE_APPLICATION_CREDENTIALS_JSON을 한 줄로 쓰거나 작은따옴표로 감싸 주세요.`
+    : `${PROVIDER_NAMES[provider]} couldn't start: Vertex credentials JSON is invalid or truncated. Put GOOGLE_APPLICATION_CREDENTIALS_JSON on one line, or wrap the JSON in single quotes.`
+}
+
+const FAILED_ANSWER_NOTICES = new Set<string>([
+  CANCELLED_NOTICE,
+  ...[...PROVIDERS].flatMap((provider) => [
+    getTimedOutMessage(provider),
+    ...(["en", "ko"] as const).flatMap((locale) => [
+      getEmptyReplyMessage(provider, locale),
+      getProviderConfigMessage(provider, locale),
+    ]),
+  ]),
+])
+
+/** True only for a whole notice; an answer that merely quotes one is still an answer.
+ *  Saved chats keep the text but not the failed mark, so rewording a notice needs the old text kept here. */
+export function isFailedAnswerNotice(content: string): boolean {
+  return FAILED_ANSWER_NOTICES.has(content.trim())
+}
 
 export type Blocked402 = {
   kind: "no_key" | "host_budget_exceeded"
