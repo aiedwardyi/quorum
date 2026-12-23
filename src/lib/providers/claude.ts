@@ -51,11 +51,11 @@ export function buildClaudeContent(messages: Message[]): Anthropic.ContentBlockP
   })
 }
 
-// Opus 5.5 can't turn thinking off; low effort keeps it light.
+// Opus 5.6 can't turn thinking off; low effort keeps it light.
 export function claudeModelParams(thinkHard: boolean) {
   return thinkHard
     ? {
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
         thinking: { type: "adaptive" as const },
         output_config: { effort: "low" as const },
       }

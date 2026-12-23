@@ -21,11 +21,15 @@ function buildThread(messages: Message[]): string {
 export function gptModelParams(thinkHard: boolean, maxTokens: number) {
   return thinkHard
     ? {
-        model: "gpt-6.1-sol",
+        model: "gpt-6.2-sol",
         reasoning_effort: "low" as const,
         max_completion_tokens: maxTokens,
       }
-    : { model: "gpt-4o", max_tokens: maxTokens }
+    : {
+        model: "gpt-6-luna",
+        reasoning_effort: "none" as const,
+        max_completion_tokens: maxTokens,
+      }
 }
 
 export function gptUsage(model: string, u: OpenAI.CompletionUsage): ModelUsage {
@@ -86,6 +90,8 @@ export async function* streamGPT(
   }
 }
 
+const GPT_VERDICT_MODEL = "gpt-6-luna"
+
 /** Non-streaming JSON verdict for /api/consensus. */
 export async function generateGptVerdict({
   apiKey,
@@ -104,8 +110,9 @@ export async function generateGptVerdict({
   try {
     const res = await client.chat.completions.create(
       {
-        model: "gpt-4o",
-        max_tokens: 4096,
+        model: GPT_VERDICT_MODEL,
+        reasoning_effort: "none",
+        max_completion_tokens: 4096,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: systemPrompt },
@@ -114,7 +121,7 @@ export async function generateGptVerdict({
       },
       { signal }
     )
-    if (res.usage) onUsage?.(gptUsage("gpt-4o", res.usage))
+    if (res.usage) onUsage?.(gptUsage(GPT_VERDICT_MODEL, res.usage))
     return res.choices[0]?.message?.content ?? ""
   } catch (error) {
     const msg = error instanceof Error ? error.message : "Unknown error"

@@ -7,6 +7,8 @@ import { getVerdictPrompt, getVerdictSourcesBlock } from "@/lib/verdict-prompt"
 import { sanitizeSources } from "@/lib/web-sources"
 import { isPredominantlyKorean } from "@/lib/detect-language"
 import {
+  GEMINI_HOST_KEY_MODEL,
+  GEMINI_HOST_KEY_THINKING,
   GEMINI_LIGHT_THINKING,
   GEMINI_MODEL,
   GEMINI_NO_THINKING,
@@ -31,6 +33,7 @@ import {
 } from "@/lib/consensus-resolve"
 import { clampVoteSplit, countParticipatingModels, isFailedPanelistRow } from "@/lib/vote-split"
 import { THINK_HARD_VERDICT_MS } from "@/lib/think-hard"
+import { hasRealVertexProject } from "@/lib/vertex-config"
 import { logHostUsage, type UsageSink } from "@/lib/host-cost"
 
 /** Forces structurally valid JSON with our exact field names - flash was seen
@@ -111,7 +114,7 @@ const HEDGING_PHRASES = [
 const MAX_MESSAGE_CHARS = 2000
 
 const VERDICT_DEADLINE_MS = 27_000
-// A stalled 3.8 verdict is redone on 2.5 Flash; both together leave the rest for the next provider.
+// A stalled Helium or 3.8 verdict is redone on 3.5 Flash-Lite; both together leave the rest for the next provider.
 const GEMINI_VERDICT_PRIMARY_MS = 12_000
 const GEMINI_VERDICT_BUDGET_MS = 20_000
 
@@ -342,23 +345,33 @@ export async function POST(req: NextRequest) {
             })
           }
 
-          // Gemini: user/server AI Studio key, else Vertex ADC.
-          const geminiApiKey = candidate.apiKey || getConfiguredGeminiApiKey()
-          if (geminiApiKey) {
-            return generateGeminiVerdictWithApiKey({
-              apiKey: geminiApiKey,
-              modelName: verdictModelName,
+          // Gemini: the user's own key on 3.8, else the host key on Helium, else Vertex ADC.
+          const verdictWithKey = (
+            apiKey: string,
+            modelName: string,
+            thinking = {},
+            stall?: AbortSignal
+          ) =>
+            generateGeminiVerdictWithApiKey({
+              apiKey,
+              modelName,
               systemPrompt: verdictPrompt,
               userPrompt,
-              generationConfig: verdictGenerationConfig as unknown as Record<string, unknown>,
-              signal,
+              generationConfig: { ...verdictGenerationConfig, ...thinking },
+              signal: stall ? AbortSignal.any([signal, stall]) : signal,
               onUsage,
             })
-          }
+          if (candidate.apiKey) return verdictWithKey(candidate.apiKey, verdictModelName)
 
           if (signal.aborted) throw new Error("Verdict generation timed out")
 
-          const vertexVerdict = async (modelName: string) => {
+          const hostKey = getConfiguredGeminiApiKey()
+          const hostVerdict = async (modelName: string, stall?: AbortSignal) => {
+            if (hostKey && modelName === GEMINI_HOST_KEY_MODEL) {
+              const text = await verdictWithKey(hostKey, modelName, GEMINI_HOST_KEY_THINKING, stall)
+              if (!text) throw new Error("empty response")
+              return text
+            }
             // Vertex SDK has no request-level AbortSignal; timeout still races the promise.
             const result = await getVertexModel(modelName).generateContent({
               systemInstruction: {
@@ -382,7 +395,15 @@ export async function POST(req: NextRequest) {
             if (!text) throw new Error("empty response")
             return text
           }
-          return withGeminiFallback(vertexVerdict, GEMINI_VERDICT_PRIMARY_MS, "verdict", signal)
+          // The backup runs on Vertex, so a key-only install has none.
+          if (hostKey && !hasRealVertexProject()) return hostVerdict(GEMINI_HOST_KEY_MODEL)
+          return withGeminiFallback(
+            hostVerdict,
+            GEMINI_VERDICT_PRIMARY_MS,
+            "verdict",
+            signal,
+            hostKey ? GEMINI_HOST_KEY_MODEL : verdictModelName
+          )
         },
         timeoutMs,
         "Verdict generation"

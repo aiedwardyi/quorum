@@ -15,14 +15,17 @@ vi.mock("openai", () => ({
   },
 }))
 
-import { streamClaude, claudeModelParams } from "@/lib/providers/claude"
-import { streamGPT, gptModelParams } from "@/lib/providers/gpt"
-import { streamPerplexity } from "@/lib/providers/perplexity"
+import { MODEL_PRICES } from "@/lib/model-prices"
+import { streamClaude, claudeModelParams, generateClaudeVerdict } from "@/lib/providers/claude"
+import { streamGPT, gptModelParams, generateGptVerdict } from "@/lib/providers/gpt"
+import { streamPerplexity, generatePerplexityVerdict } from "@/lib/providers/perplexity"
 import {
+  GEMINI_MODEL,
   GEMINI_NO_THINKING,
   geminiAnswerText,
   geminiThinking,
   streamGemini,
+  withGeminiFallback,
 } from "@/lib/providers/gemini"
 import { fetchConsensusWithFallback, readChatStream } from "@/hooks/useDebateEngine"
 import { withFastFallback } from "@/lib/think-hard"
@@ -72,13 +75,13 @@ describe("think hard model routing", () => {
     expect(params.max_tokens).toBe(2048)
   })
 
-  it("on: Claude runs Opus 5.5 with light adaptive thinking", async () => {
+  it("on: Claude runs Opus 5.6 with light adaptive thinking", async () => {
     await drain(streamClaude("sys", messages, undefined, 10240, "k", true))
     const params = anthropicCreateMock.mock.calls[0][0]
-    expect(params.model).toBe("claude-opus-5-5")
+    expect(params.model).toBe("claude-opus-5-6")
     expect(params.thinking).toEqual({ type: "adaptive" })
     expect(params.output_config).toEqual({ effort: "low" })
-    expect(claudeModelParams(true).model).toBe("claude-opus-5-5")
+    expect(claudeModelParams(true).model).toBe("claude-opus-5-6")
   })
 
   it("on: Claude yields answer text only, never thinking deltas", async () => {
@@ -91,23 +94,34 @@ describe("think hard model routing", () => {
     expect(await drain(streamClaude("sys", messages, undefined, 10240, "k", true))).toBe("Answer.")
   })
 
-  it("off: GPT request is exactly today's gpt-4o request", async () => {
+  it("off: GPT runs gpt-6-luna with reasoning off", async () => {
     await drain(streamGPT("sys", messages, undefined, 2048, "k"))
     const params = openaiCreateMock.mock.calls[0][0]
-    expect(params.model).toBe("gpt-4o")
-    expect(params.max_tokens).toBe(2048)
-    expect(params).not.toHaveProperty("reasoning_effort")
-    expect(params).not.toHaveProperty("max_completion_tokens")
+    expect(params.model).toBe("gpt-6-luna")
+    expect(params.reasoning_effort).toBe("none")
+    expect(params.max_completion_tokens).toBe(2048)
+    expect(params).not.toHaveProperty("max_tokens")
   })
 
-  it("on: GPT runs gpt-6.1-sol at its lowest reasoning effort", async () => {
+  it("the GPT verdict runs gpt-6-luna with reasoning off and still asks for JSON", async () => {
+    openaiCreateMock.mockResolvedValue({ choices: [{ message: { content: "{}" } }] })
+    await generateGptVerdict({ apiKey: "k", systemPrompt: "sys", userPrompt: "user" })
+    const params = openaiCreateMock.mock.calls[0][0]
+    expect(params.model).toBe("gpt-6-luna")
+    expect(params.reasoning_effort).toBe("none")
+    expect(params.max_completion_tokens).toBe(4096)
+    expect(params).not.toHaveProperty("max_tokens")
+    expect(params.response_format).toEqual({ type: "json_object" })
+  })
+
+  it("on: GPT runs gpt-6.2-sol at its lowest reasoning effort", async () => {
     await drain(streamGPT("sys", messages, undefined, 10240, "k", true))
     const params = openaiCreateMock.mock.calls[0][0]
-    expect(params.model).toBe("gpt-6.1-sol")
+    expect(params.model).toBe("gpt-6.2-sol")
     expect(params.reasoning_effort).toBe("low")
     expect(params.max_completion_tokens).toBe(10240)
     expect(params).not.toHaveProperty("max_tokens")
-    expect(gptModelParams(false, 1).model).toBe("gpt-4o")
+    expect(gptModelParams(false, 1).model).toBe("gpt-6-luna")
   })
 
   it("off: Perplexity stays on sonar-pro", async () => {
@@ -151,6 +165,50 @@ describe("think hard model routing", () => {
       thinkingConfig: { thinkingLevel: "LOW" },
     })
     expect(geminiThinking(false)).toBe(GEMINI_NO_THINKING)
+  })
+
+  it("every model id the app can send has a price row", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const sent: string[] = []
+    const sdkCall = async (params: { model: string; stream?: boolean }) => {
+      sent.push(params.model)
+      return params.stream ? empty() : { content: [], choices: [] }
+    }
+    anthropicCreateMock.mockImplementation(sdkCall)
+    openaiCreateMock.mockImplementation(sdkCall)
+    fetchMock.mockImplementation(async (url: string, init: { body: string }) => {
+      sent.push(JSON.parse(init.body).model ?? /models\/([^:]+):/.exec(url)?.[1])
+      return sse([`{"candidates":[{"content":{"parts":[{"text":"Ok."}]}}]}`])
+    })
+
+    for (const thinkHard of [false, true]) {
+      await drain(streamClaude("sys", messages, undefined, 2048, "k", thinkHard))
+      await drain(streamGPT("sys", messages, undefined, 2048, "k", thinkHard))
+      await drain(streamPerplexity("sys", messages, undefined, 2048, "k", thinkHard))
+      await drain(streamGemini("sys", messages, undefined, 2048, "k", thinkHard))
+    }
+    vi.stubEnv("GEMINI_API_KEY", "host-key")
+    await drain(streamGemini("sys", messages))
+    vi.unstubAllEnvs()
+    const verdict = { apiKey: "k", systemPrompt: "sys", userPrompt: "user" }
+    await generateClaudeVerdict(verdict)
+    await generateGptVerdict(verdict)
+    // The mocked reply isn't JSON; only the model it was sent to matters here.
+    await generatePerplexityVerdict(verdict).catch(() => {})
+    // Gemini's verdict and backup: the first call fails so both models are asked.
+    await withGeminiFallback(
+      async (model) => {
+        sent.push(model)
+        if (model === GEMINI_MODEL) throw new Error("429")
+      },
+      1000,
+      "verdict"
+    )
+    warn.mockRestore()
+
+    expect(sent).toContain("gemini-helium")
+    expect(sent).toHaveLength(14)
+    expect(sent.filter((model) => !Object.hasOwn(MODEL_PRICES, model))).toEqual([])
   })
 
   it("Gemini drops thought parts from the answer", () => {

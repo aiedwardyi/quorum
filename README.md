@@ -148,7 +148,7 @@ http://localhost:3000/api/auth/callback/google
 
 Gemini has two server-side auth paths (only relevant when serving your own keys):
 
-- Google AI Studio API key: set `GEMINI_API_KEY`.
+- Google AI Studio API key: set `GEMINI_API_KEY`. Answers and verdicts then run on Gemini Helium; with Vertex also set up, it is the backup and reads pictures.
 - Vertex AI ADC: leave `GEMINI_API_KEY` empty, set `VERTEX_PROJECT_ID` and `VERTEX_LOCATION`, then `gcloud auth application-default login`. Gemini 3.8 is served from the global endpoint, so Gemini calls ignore `VERTEX_LOCATION`.
 
 Then migrate the database and run:
@@ -186,16 +186,16 @@ With `NEXT_PUBLIC_AUTH_ENABLED=true` and `REQUIRE_USER_API_KEYS=true`, each new 
 
 ## Tech Stack
 
-| Layer     | Technology                                                                                       |
-| --------- | ------------------------------------------------------------------------------------------------ |
-| Framework | Next.js 16, React 19, TypeScript 5                                                               |
-| Styling   | Tailwind CSS 4, shadcn/ui, Framer Motion                                                         |
-| AI Models | Gemini 3.8 Flash (Google AI Studio or Vertex AI), Perplexity Sonar Pro, Claude Haiku 5.5, GPT-4o |
-| Database  | PostgreSQL on Neon, Prisma 7                                                                     |
-| Auth      | NextAuth v5 + Google OAuth                                                                       |
-| Streaming | Server-Sent Events (SSE)                                                                         |
-| i18n      | English / Korean                                                                                 |
-| Themes    | Light, Solar, Dark, Tokyo, Rosé, Gruvbox, Mocha, Nord                                            |
+| Layer     | Technology                                                                                                           |
+| --------- | -------------------------------------------------------------------------------------------------------------------- |
+| Framework | Next.js 16, React 19, TypeScript 5                                                                                   |
+| Styling   | Tailwind CSS 4, shadcn/ui, Framer Motion                                                                             |
+| AI Models | Gemini Helium (Google AI Studio) or Gemini 3.8 Flash (Vertex AI), Perplexity Sonar Pro, Claude Haiku 5.5, GPT-6 Luna |
+| Database  | PostgreSQL on Neon, Prisma 7                                                                                         |
+| Auth      | NextAuth v5 + Google OAuth                                                                                           |
+| Streaming | Server-Sent Events (SSE)                                                                                             |
+| i18n      | English / Korean                                                                                                     |
+| Themes    | Light, Solar, Dark, Tokyo, Rosé, Gruvbox, Mocha, Nord                                                                |
 
 ## Roadmap
 

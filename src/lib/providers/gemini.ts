@@ -1,7 +1,7 @@
 /** Google Gemini streaming provider via Vertex AI and Google AI key fallback. */
 import { VertexAI, HarmCategory, HarmBlockThreshold } from "@google-cloud/vertexai"
 import type { Message } from "@/types"
-import { getVertexConfig } from "@/lib/vertex-config"
+import { getVertexConfig, hasRealVertexProject } from "@/lib/vertex-config"
 import { redactSecrets } from "@/lib/redact-secrets"
 import { loadGoogleApplicationCredentialsJson } from "@/lib/google-credentials"
 import {
@@ -12,6 +12,7 @@ import {
   type UsageSink,
 } from "@/lib/host-cost"
 import { THREAD_LEAD, THREAD_TAIL, geminiParts, threadParts } from "@/lib/image-parts"
+import { THINK_HARD_EXTRA_TOKENS } from "@/lib/think-hard"
 
 const GOOGLE_AI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
@@ -38,55 +39,62 @@ export function geminiThinking(thinkHard: boolean) {
   return thinkHard ? GEMINI_LIGHT_THINKING : GEMINI_NO_THINKING
 }
 
-// 3.8 shares Google's global capacity pool and can 429 or stall for a minute; 2.5 Flash then answers.
-export const GEMINI_FALLBACK_MODEL = "gemini-2.5-flash"
+// The host's own GEMINI_API_KEY runs Helium, at one level for normal, verdict and think hard alike.
+export const GEMINI_HOST_KEY_MODEL = "gemini-helium"
+export const GEMINI_HOST_KEY_THINKING = { thinkingConfig: { thinkingLevel: "LOW" } }
+
+// 3.8 shares Google's global capacity pool and can 429 or stall for a minute; 3.5 Flash-Lite then answers.
+export const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 // 3.8's first text normally lands in ~2s; CloudFront cuts a silent response at 30s.
 export const GEMINI_FIRST_TEXT_MS = 8_000
 export const GEMINI_THINK_HARD_FIRST_TEXT_MS = 15_000
 
-// After a 3.8 failure this instance skips 3.8 for a while instead of waiting out each stall.
+// After a failure this instance skips that main model for a while instead of waiting out each stall.
 const GEMINI_PRIMARY_COOLDOWN_MS = 120_000
-let primaryCoolUntil = 0
+const primaryCoolUntil = new Map<string, number>()
 
-export function geminiPrimaryCooling(): boolean {
-  return Date.now() < primaryCoolUntil
+export function geminiPrimaryCooling(primaryModel = GEMINI_MODEL): boolean {
+  return Date.now() < (primaryCoolUntil.get(primaryModel) ?? 0)
 }
 
-export function noteGeminiPrimaryFailure(): void {
-  primaryCoolUntil = Date.now() + GEMINI_PRIMARY_COOLDOWN_MS
+export function noteGeminiPrimaryFailure(primaryModel = GEMINI_MODEL): void {
+  primaryCoolUntil.set(primaryModel, Date.now() + GEMINI_PRIMARY_COOLDOWN_MS)
 }
 
-/** One-shot call on 3.8, redone on 2.5 Flash if it fails or misses `primaryMs`. */
+/** One-shot call on the main model, redone on 3.5 Flash-Lite if it fails or misses `primaryMs`. */
 export async function withGeminiFallback<T>(
-  run: (modelName: string) => Promise<T>,
+  run: (modelName: string, stall?: AbortSignal) => Promise<T>,
   primaryMs: number,
   label: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  primaryModel = GEMINI_MODEL
 ): Promise<T> {
-  if (geminiPrimaryCooling()) return run(GEMINI_FALLBACK_MODEL)
+  if (geminiPrimaryCooling(primaryModel)) return run(GEMINI_FALLBACK_MODEL)
+  const stall = new AbortController()
   let timerId: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
-      run(GEMINI_MODEL),
+      run(primaryModel, stall.signal),
       new Promise<never>((_, reject) => {
         timerId = setTimeout(
-          () => reject(new Error(`${GEMINI_MODEL} ${label} timed out`)),
+          () => reject(new Error(`${primaryModel} ${label} timed out`)),
           primaryMs
         )
       }),
     ])
   } catch (err) {
+    stall.abort()
     if (signal?.aborted) throw err
-    noteGeminiPrimaryFailure()
+    noteGeminiPrimaryFailure(primaryModel)
     const msg = redactSecrets(err instanceof Error ? err.message : String(err))
-    console.warn(`[${label}] ${GEMINI_MODEL} failed; trying ${GEMINI_FALLBACK_MODEL}:`, msg)
+    console.warn(`[${label}] ${primaryModel} failed; trying ${GEMINI_FALLBACK_MODEL}:`, msg)
     return run(GEMINI_FALLBACK_MODEL)
   } finally {
     clearTimeout(timerId)
   }
 }
 
-// 2.5 rejects thinkingLevel, so think hard gets a token budget instead.
+// Think hard gets a small token budget on 3.5 Flash-Lite, which also accepts budget 0.
 export function vertexThinking(modelName: string, thinkHard: boolean) {
   if (modelName === GEMINI_MODEL) return geminiThinking(thinkHard)
   return { thinkingConfig: { thinkingBudget: thinkHard ? 1024 : 0 } }
@@ -269,7 +277,7 @@ export async function generateGoogleAiContentWithApiKey({
   }
 
   const data = await response.json()
-  const usage = geminiUsage(data.usageMetadata)
+  const usage = geminiUsage(data.usageMetadata, modelName)
   if (usage) onUsage?.(usage)
   return geminiAnswerText(data.candidates?.[0]?.content?.parts)
 }
@@ -395,7 +403,8 @@ async function* runGeminiStream(
 /** First text from the stream, or null if it errors, ends empty, or misses the deadline. */
 async function firstTextWithin(
   iterator: AsyncIterator<string>,
-  timeoutMs: number
+  timeoutMs: number,
+  primaryModel: string
 ): Promise<string | null> {
   const next = iterator.next()
   next.catch(() => {})
@@ -409,26 +418,26 @@ async function firstTextWithin(
     ])
     if (result === "timeout") {
       console.warn(
-        `[gemini] ${GEMINI_MODEL} no text in ${timeoutMs}ms; using ${GEMINI_FALLBACK_MODEL}`
+        `[gemini] ${primaryModel} no text in ${timeoutMs}ms; using ${GEMINI_FALLBACK_MODEL}`
       )
       return null
     }
     if (result.done) {
-      console.warn(`[gemini] ${GEMINI_MODEL} empty reply; using ${GEMINI_FALLBACK_MODEL}`)
+      console.warn(`[gemini] ${primaryModel} empty reply; using ${GEMINI_FALLBACK_MODEL}`)
       return null
     }
     return result.value
   } catch (err) {
     const msg = redactSecrets(err instanceof Error ? err.message : String(err))
-    console.warn(`[gemini] ${GEMINI_MODEL} failed; using ${GEMINI_FALLBACK_MODEL}:`, msg)
+    console.warn(`[gemini] ${primaryModel} failed; using ${GEMINI_FALLBACK_MODEL}:`, msg)
     return null
   } finally {
     clearTimeout(timerId)
   }
 }
 
-// Streaming (used by chat route). A Vertex 3.8 call that errors, stalls, or
-// comes back empty is redone once on the fallback model.
+// Streaming (used by chat route). A host call (Helium on the host key, else 3.8 on
+// Vertex) that errors, stalls, or comes back empty is redone once on the fallback model.
 export async function* streamGemini(
   systemPrompt: string,
   messages: Message[],
@@ -438,21 +447,43 @@ export async function* streamGemini(
   thinkHard = false,
   onUsage?: UsageSink
 ): AsyncGenerator<string> {
-  const apiKey = userApiKey || getConfiguredGeminiApiKey()
-  if (apiKey) {
+  if (userApiKey) {
     yield* streamGeminiWithApiKey(
+      GEMINI_MODEL,
       systemPrompt,
       messages,
       signal,
-      maxTokens,
-      apiKey,
-      thinkHard,
+      { maxOutputTokens: maxTokens, ...geminiThinking(thinkHard) },
+      userApiKey,
       onUsage
     )
     return
   }
 
-  if (geminiPrimaryCooling()) {
+  const hostKey = getConfiguredGeminiApiKey()
+  const stall = new AbortController()
+  const heliumStream = (apiKey: string, sink?: UsageSink) =>
+    streamGeminiWithApiKey(
+      GEMINI_HOST_KEY_MODEL,
+      systemPrompt,
+      messages,
+      signal ? AbortSignal.any([signal, stall.signal]) : stall.signal,
+      {
+        // Helium always thinks, so a normal call needs the room think hard already has.
+        maxOutputTokens: thinkHard ? maxTokens : maxTokens + THINK_HARD_EXTRA_TOKENS,
+        ...GEMINI_HOST_KEY_THINKING,
+      },
+      apiKey,
+      sink
+    )
+  // The backup runs on Vertex, so a key-only install has none.
+  if (hostKey && !hasRealVertexProject()) {
+    yield* heliumStream(hostKey, onUsage)
+    return
+  }
+
+  const primaryModel = hostKey ? GEMINI_HOST_KEY_MODEL : GEMINI_MODEL
+  if (geminiPrimaryCooling(primaryModel)) {
     yield* runGeminiStream(
       GEMINI_FALLBACK_MODEL,
       systemPrompt,
@@ -473,18 +504,13 @@ export async function* streamGemini(
     firstUsage = u
     onUsage?.(u)
   }
-  const primary = runGeminiStream(
-    GEMINI_MODEL,
-    systemPrompt,
-    messages,
-    signal,
-    maxTokens,
-    thinkHard,
-    firstSink
-  )[Symbol.asyncIterator]()
+  const primary = hostKey
+    ? heliumStream(hostKey, firstSink)
+    : runGeminiStream(primaryModel, systemPrompt, messages, signal, maxTokens, thinkHard, firstSink)
   const first = await firstTextWithin(
     primary,
-    thinkHard ? GEMINI_THINK_HARD_FIRST_TEXT_MS : GEMINI_FIRST_TEXT_MS
+    thinkHard && !hostKey ? GEMINI_THINK_HARD_FIRST_TEXT_MS : GEMINI_FIRST_TEXT_MS,
+    primaryModel
   )
   if (first !== null) {
     yield first
@@ -495,8 +521,9 @@ export async function* streamGemini(
     }
   }
   primaryLive = false
+  stall.abort()
   if (signal?.aborted) return
-  noteGeminiPrimaryFailure()
+  noteGeminiPrimaryFailure(primaryModel)
 
   const retrySink: UsageSink = (u) => onUsage?.(firstUsage ? addUsage(firstUsage, u) : u)
   yield* runGeminiStream(
@@ -511,24 +538,21 @@ export async function* streamGemini(
 }
 
 async function* streamGeminiWithApiKey(
+  modelName: string,
   systemPrompt: string,
   messages: Message[],
   signal: AbortSignal | undefined,
-  maxTokens: number,
+  generationConfig: Record<string, unknown>,
   apiKey: string,
-  thinkHard: boolean,
   onUsage?: UsageSink
 ): AsyncGenerator<string> {
   const userPrompt = buildUserPrompt(messages)
-  const usage = streamUsage(GEMINI_MODEL, systemPrompt + userPrompt, onUsage)
-  const response = await fetch(googleAiUrl(GEMINI_MODEL, "streamGenerateContent", apiKey), {
+  const usage = streamUsage(modelName, systemPrompt + userPrompt, onUsage)
+  const response = await fetch(googleAiUrl(modelName, "streamGenerateContent", apiKey), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(
-      buildGoogleAiBody(systemPrompt, buildContents(messages), {
-        maxOutputTokens: maxTokens,
-        ...geminiThinking(thinkHard),
-      })
+      buildGoogleAiBody(systemPrompt, buildContents(messages), generationConfig)
     ),
     signal,
   })
