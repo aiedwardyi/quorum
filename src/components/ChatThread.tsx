@@ -32,8 +32,9 @@ export default function ChatThread({
   // When true, the ResizeObserver follow-scroll yields to the verdict
   // scroll logic so it doesn't chase the SummaryCard to the bottom.
   const verdictScrollActiveRef = useRef(false)
-  // A verdict card taller than the screen stays at the top while the answers
-  // above it fold, until the reader scrolls. Safari would slide past it.
+  // A verdict card taller than the screen stays at the top while the page changes
+  // height (answers fold, a phone is turned), until the reader scrolls.
+  // Safari would slide past it.
   const heldVerdictRef = useRef<HTMLElement | null>(null)
 
   const hasMessages = messages.length > 0 || (typingModels && typingModels.length > 0)
@@ -88,9 +89,15 @@ export default function ChatThread({
     let prevContentH = content.offsetHeight
     const ro = new ResizeObserver(() => {
       const currContentH = content.offsetHeight
+      if (heldVerdictRef.current) {
+        // The card itself grows the thread as it lands; the smooth scroll is on its way to it.
+        const landing = currContentH > prevContentH && verdictScrollActiveRef.current
+        prevContentH = currContentH
+        if (!landing) holdAtTop(main, heldVerdictRef.current)
+        return
+      }
       if (currContentH <= prevContentH) {
         prevContentH = currContentH
-        if (heldVerdictRef.current) holdAtTop(main, heldVerdictRef.current)
         return
       }
       // The gate has to use the PRE-growth distance from the bottom,
