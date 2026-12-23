@@ -12,6 +12,7 @@ const contentMock = vi.hoisted(() => vi.fn())
 const claudeVerdictMock = vi.hoisted(() => vi.fn())
 const candidatesMock = vi.hoisted(() => vi.fn())
 const logUsageMock = vi.hoisted(() => vi.fn())
+const reserveMock = vi.hoisted(() => vi.fn())
 
 vi.mock("@google-cloud/vertexai", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@google-cloud/vertexai")>()),
@@ -35,7 +36,7 @@ vi.mock("@/lib/host-spend", () => ({
   MAX_HOST_PROMPT_TOKENS: 200_000,
   estimateHostCallCents: () => 1,
   releaseHostSpend: vi.fn(),
-  tryReserveHostSpend: async () => ({ ok: true, cents: 1, day: "2026-10-21" }),
+  tryReserveHostSpend: reserveMock,
 }))
 vi.mock("@/lib/host-cost", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/host-cost")>()),
@@ -126,6 +127,7 @@ beforeEach(async () => {
   contentMock.mockReset()
   claudeVerdictMock.mockReset()
   logUsageMock.mockReset()
+  reserveMock.mockReset().mockResolvedValue({ ok: true, cents: 1, day: "2026-10-21" })
   candidatesMock.mockReset().mockResolvedValue({
     candidates: [{ provider: "gemini" }, { provider: "claude" }],
     lookupFailed: false,
@@ -474,6 +476,21 @@ describe("Gemini Helium on the host key", () => {
       await vi.advanceTimersByTimeAsync(THINK_HARD_VERDICT_MS)
       expect((await pending).status).toBe(200)
       expect(claudeVerdictMock.mock.calls[0][0].signal.aborted).toBe(true)
+    })
+
+    it("pays for no other AI once the time is used up", async () => {
+      vi.useFakeTimers()
+      const candidates = ["gemini", "claude", "gpt", "perplexity"].map((provider) => ({ provider }))
+      candidatesMock.mockResolvedValue({ candidates, lookupFailed: false })
+      claudeVerdictMock.mockImplementation(never)
+      fetchMock.mockImplementation(never)
+      contentMock.mockImplementation(never)
+      const pending = ask()
+      await vi.advanceTimersByTimeAsync(THINK_HARD_VERDICT_MS)
+      expect((await pending).status).toBe(500)
+      expect(claudeVerdictMock).toHaveBeenCalledTimes(1)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(reserveMock).toHaveBeenCalledTimes(2)
     })
 
     it.each(["gemini", "claude"] as const)("a visitor's %s key keeps its order", async (own) => {

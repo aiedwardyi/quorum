@@ -182,6 +182,8 @@ function withTimeout<T>(
   timeoutMs: number,
   label: string
 ): Promise<T> {
+  // Even starting a host-key call reserves its cost.
+  if (timeoutMs <= 0) return Promise.reject(new Error(`${label} timed out`))
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
