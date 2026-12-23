@@ -1,7 +1,25 @@
-/** Whether this deploy has host credentials for a provider. */
+/** Whether this deploy has host credentials for a provider, and the model they run. */
 import type { Provider } from "@/types"
-import { getConfiguredGeminiApiKey } from "@/lib/providers/gemini"
+import {
+  GEMINI_HOST_KEY_MODEL,
+  GEMINI_MODEL,
+  getConfiguredGeminiApiKey,
+} from "@/lib/providers/gemini"
 import { hasRealVertexProject } from "@/lib/vertex-config"
+
+/** The model a host-key call runs on; every verdict uses the normal one. */
+export function hostModel(provider: Provider, thinkHard = false): string {
+  switch (provider) {
+    case "gemini":
+      return getConfiguredGeminiApiKey() ? GEMINI_HOST_KEY_MODEL : GEMINI_MODEL
+    case "claude":
+      return thinkHard ? "claude-opus-5-6" : "claude-haiku-5-5"
+    case "gpt":
+      return thinkHard ? "gpt-6.2-sol" : "gpt-6-luna"
+    case "perplexity":
+      return thinkHard ? "sonar-reasoning-pro" : "sonar-pro"
+  }
+}
 
 export function hasServerCreds(provider: Provider): boolean {
   switch (provider) {

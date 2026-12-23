@@ -60,24 +60,29 @@ describe("searchQueryFor", () => {
 })
 
 describe("startVerdictSearch", () => {
+  const asked = (content: string): Message[] => [
+    { id: "u", sender: "user", displayName: "You", content, timestamp: new Date(0) },
+  ]
+
   it("fast mode makes no search request", () => {
-    expect(startVerdictSearch("Q?", false, 4, false)).toBeNull()
+    expect(startVerdictSearch("Q?", false, 4, false, asked("Q?"))).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it("think hard makes exactly one /api/search call with the question", async () => {
     fetchMock.mockResolvedValue(json({ sources: [source] }))
-    const sources = await startVerdictSearch("Semaglutide PA criteria?", true, 4, false)
+    const question = "Semaglutide PA criteria?"
+    const sources = await startVerdictSearch(question, true, 4, false, asked(question))
     expect(sources).toEqual([source])
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe("/api/search")
-    expect(JSON.parse(init.body)).toEqual({ query: "Semaglutide PA criteria?" })
+    expect(JSON.parse(init.body)).toEqual({ query: question, chatTokens: 26 })
   })
 
   it("skips documents and single-model sends", () => {
-    expect(startVerdictSearch("Q\n--- File: a.pdf ---", true, 4, false)).toBeNull()
-    expect(startVerdictSearch("Q?", true, 1, false)).toBeNull()
+    expect(startVerdictSearch("Q\n--- File: a.pdf ---", true, 4, false, asked("Q"))).toBeNull()
+    expect(startVerdictSearch("Q?", true, 1, false, asked("Q?"))).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
@@ -85,13 +90,13 @@ describe("startVerdictSearch", () => {
 describe("fetchSources", () => {
   it("never throws: 402, 500, network error and empty all give []", async () => {
     fetchMock.mockResolvedValueOnce(json({ error: "no_key" }, 402))
-    expect(await fetchSources("q", false)).toEqual([])
+    expect(await fetchSources("q", false, 10)).toEqual([])
     fetchMock.mockResolvedValueOnce(json({}, 500))
-    expect(await fetchSources("q", false)).toEqual([])
+    expect(await fetchSources("q", false, 10)).toEqual([])
     fetchMock.mockRejectedValueOnce(new Error("offline"))
-    expect(await fetchSources("q", false)).toEqual([])
+    expect(await fetchSources("q", false, 10)).toEqual([])
     fetchMock.mockResolvedValueOnce(json({ sources: [] }))
-    expect(await fetchSources("q", false)).toEqual([])
+    expect(await fetchSources("q", false, 10)).toEqual([])
   })
 })
 

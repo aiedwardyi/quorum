@@ -35,10 +35,14 @@ vi.mock("@/lib/host-spend", () => ({
   tryReserveHostSpend: tryReserveHostSpendMock,
   releaseHostSpend: releaseHostSpendMock,
   estimateHostCallCents: () => 1,
+  MAX_HOST_PROMPT_TOKENS: 200_000,
   SEARCH_ESTIMATE_CENTS: 1,
   getDailyBudgetCents: () => 2500,
 }))
-vi.mock("@/lib/host-credentials", () => ({ hasServerCreds: hasServerCredsMock }))
+vi.mock("@/lib/host-credentials", () => ({
+  hasServerCreds: hasServerCredsMock,
+  hostModel: () => "test-model",
+}))
 const generateClaudeVerdictMock = vi.hoisted(() => vi.fn())
 const generateGptVerdictMock = vi.hoisted(() => vi.fn())
 const generatePerplexityVerdictMock = vi.hoisted(() => vi.fn())

@@ -253,9 +253,11 @@ describe("search route", () => {
     vi.unstubAllGlobals()
   })
 
-  it("gates like chat for Perplexity with the search estimate", async () => {
-    await searchPOST(post("/api/search", { query: "q", accessCode: "c", userApiKey: "k" }))
-    expect(resolveKeyMock).toHaveBeenCalledWith("perplexity", "search", "k", "c", { cents: 1 })
+  it("gates like chat for Perplexity with the search estimate and the chat's length", async () => {
+    const body = { query: "q", accessCode: "c", userApiKey: "k", chatTokens: 500 }
+    await searchPOST(post("/api/search", body))
+    const gate = ["perplexity", "search", "k", "c", { cents: 1 }, 500 + 1_050]
+    expect(resolveKeyMock).toHaveBeenCalledWith(...gate)
   })
 
   it("returns whatever the gate rejects with and never calls upstream", async () => {

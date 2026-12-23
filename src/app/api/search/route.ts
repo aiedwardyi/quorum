@@ -8,6 +8,8 @@ import { MAX_SEARCH_QUERY, MAX_SOURCES, sanitizeSources } from "@/lib/web-source
 
 const PERPLEXITY_SEARCH_URL = "https://api.perplexity.ai/search"
 const SEARCH_TIMEOUT_MS = 6_000
+// The longest instructions /api/chat adds to a chat; the page counts only the chat.
+const CHAT_INSTRUCTION_TOKENS = 1_050
 
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown>
@@ -23,12 +25,14 @@ export async function POST(req: NextRequest) {
 
   const requestApiKey = typeof body.userApiKey === "string" ? body.userApiKey : undefined
   const requestAccessCode = typeof body.accessCode === "string" ? body.accessCode : undefined
+  const chatTokens = typeof body.chatTokens === "number" ? body.chatTokens : 0
   const { userApiKey, blockedResponse } = await resolveUserProviderApiKey(
     "perplexity",
     "search",
     requestApiKey,
     requestAccessCode,
-    { cents: SEARCH_ESTIMATE_CENTS }
+    { cents: SEARCH_ESTIMATE_CENTS },
+    chatTokens + CHAT_INSTRUCTION_TOKENS
   )
   if (blockedResponse) return blockedResponse
 

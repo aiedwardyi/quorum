@@ -1,28 +1,13 @@
 /** Failed/empty panelist rows must not count as votes or later-round answers. */
 import type { Message, Provider } from "@/types"
-
-const EMPTY_REPLY_EN = /couldn't reply this round\.?$/i
-const EMPTY_REPLY_KO = /가 이번 라운드에 답하지 못했어요\.?$/
-const TIMEOUT_PLACEHOLDER = /^(Gemini|Perplexity|Claude|GPT) timed out\.$/
-const CANCELLED = /^Response cancelled\.?$/i
-const CONFIG_START = /couldn't start:/i
-const CONFIG_START_KO = /시작하지 못했어요/
+import { isFailedAnswerNotice } from "@/lib/api-key-errors"
 
 export function isFailedPanelistRow(message: Message): boolean {
   if (message.sender === "user" || message.sender === "system" || message.sender === "verdict") {
     return false
   }
   if (message.failed) return true
-  const content = message.content.trim()
-  if (!content) return true
-  return (
-    EMPTY_REPLY_EN.test(content) ||
-    EMPTY_REPLY_KO.test(content) ||
-    TIMEOUT_PLACEHOLDER.test(content) ||
-    CANCELLED.test(content) ||
-    CONFIG_START.test(content) ||
-    CONFIG_START_KO.test(content)
-  )
+  return !message.content.trim() || isFailedAnswerNotice(message.content)
 }
 
 /** AI rows after the latest user message (this turn), or the full list if none. */
@@ -48,6 +33,21 @@ export function countParticipatingModels(messages: Message[]): number {
     senders.add(message.sender)
   }
   return senders.size
+}
+
+export function getAIMessageCount(messages: Message[]): number {
+  return messages.filter(
+    (m) =>
+      m.sender !== "user" &&
+      m.sender !== "system" &&
+      m.sender !== "verdict" &&
+      !isFailedPanelistRow(m)
+  ).length
+}
+
+/** Two answers in the chat, and at least one of them to the newest question. */
+export function canAskForVerdict(messages: Message[]): boolean {
+  return getAIMessageCount(messages) >= 2 && countParticipatingModels(messages) > 0
 }
 
 /** Keep panel order, drop anyone who empty-failed this user turn. */

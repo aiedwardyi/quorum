@@ -28,6 +28,7 @@ vi.mock("@/lib/google-credentials", () => ({
   loadGoogleApplicationCredentialsJson: () => undefined,
 }))
 vi.mock("@/lib/host-spend", () => ({
+  MAX_HOST_PROMPT_TOKENS: 200_000,
   estimateHostCallCents: () => 1,
   releaseHostSpend: vi.fn(),
   tryReserveHostSpend: async () => ({ ok: true, cents: 1, day: "2026-10-21" }),

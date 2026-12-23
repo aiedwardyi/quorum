@@ -22,7 +22,7 @@ import {
 } from "@/lib/providers/gemini"
 import { generateClaudeVerdict } from "@/lib/providers/claude"
 import { generateGptVerdict } from "@/lib/providers/gpt"
-import { generatePerplexityVerdict } from "@/lib/providers/perplexity"
+import { PERPLEXITY_JSON_RULE, generatePerplexityVerdict } from "@/lib/providers/perplexity"
 import { redactSecrets } from "@/lib/redact-secrets"
 import {
   buildConsensusProviderOrder,
@@ -31,10 +31,16 @@ import {
   resolveConsensusCandidates,
   type ConsensusCandidate,
 } from "@/lib/consensus-resolve"
-import { clampVoteSplit, countParticipatingModels, isFailedPanelistRow } from "@/lib/vote-split"
+import {
+  canAskForVerdict,
+  clampVoteSplit,
+  countParticipatingModels,
+  isFailedPanelistRow,
+} from "@/lib/vote-split"
 import { THINK_HARD_VERDICT_MS } from "@/lib/think-hard"
 import { hasRealVertexProject } from "@/lib/vertex-config"
-import { logHostUsage, type UsageSink } from "@/lib/host-cost"
+import { estimateTokens, logHostUsage, type UsageSink } from "@/lib/host-cost"
+import { hostModel } from "@/lib/host-credentials"
 
 /** Forces structurally valid JSON with our exact field names - flash was seen
  *  emitting markdown lists and renaming fields under prose instructions alone.
@@ -220,9 +226,9 @@ export async function POST(req: NextRequest) {
     const previousVerdicts = messages.filter((m) => m.sender === "verdict").map((m) => m.content)
 
     const aiMessages = discussionMessages.filter((m) => m.sender !== "user")
-    if (aiMessages.length < 2) {
+    if (!canAskForVerdict(discussionMessages)) {
       return NextResponse.json(
-        { error: "Need at least 2 AI messages to generate verdict" },
+        { error: "Need at least 2 AI messages, one of them to the newest question" },
         { status: 400 }
       )
     }
@@ -283,14 +289,22 @@ export async function POST(req: NextRequest) {
         async (signal) => {
           // Host-key path: reserve budget, then burn free-call budget when applicable.
           if (!candidate.apiKey) {
-            const { estimateHostCallCents, releaseHostSpend, tryReserveHostSpend } =
-              await import("@/lib/host-spend")
+            const {
+              MAX_HOST_PROMPT_TOKENS,
+              estimateHostCallCents,
+              releaseHostSpend,
+              tryReserveHostSpend,
+            } = await import("@/lib/host-spend")
+            const added = candidate.provider === "perplexity" ? PERPLEXITY_JSON_RULE : ""
+            const tokens = estimateTokens(verdictPrompt + added + userPrompt)
+            if (tokens > MAX_HOST_PROMPT_TOKENS) throw new Error("prompt_too_long")
             const { authEnabled, requireUserKeys } = await import("@/lib/deploy-config")
             const { isValidAccessCode } = await import("@/lib/server-provider-keys")
             const cents = estimateHostCallCents(
               candidate.provider,
               1,
-              thinkHard && candidate.provider === "gemini"
+              thinkHard && candidate.provider === "gemini",
+              { model: hostModel(candidate.provider), tokens }
             )
             const reserved = await tryReserveHostSpend(cents)
             if (!reserved.ok) throw new Error("host_budget_exceeded")
@@ -500,6 +514,9 @@ export async function POST(req: NextRequest) {
 
     const elapsed = Date.now() - startTime
     const lastMsg = lastError instanceof Error ? lastError.message : String(lastError ?? "")
+    if (lastMsg === "prompt_too_long") {
+      return NextResponse.json({ error: "prompt_too_long" }, { status: 413 })
+    }
     if (lastMsg.includes("host_budget_exceeded")) {
       return NextResponse.json(
         {

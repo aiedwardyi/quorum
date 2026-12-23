@@ -1,0 +1,197 @@
+/** A round nobody answers ends the debate on the verdict already written. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Message, Provider } from "@/types"
+
+// Just enough of React to run the hook: state lives here, and calling the hook again re-renders it.
+const { react, cells } = vi.hoisted(() => {
+  const cells = { values: [] as unknown[], next: 0 }
+  const cell = <T>(initial: T): T => {
+    const at = cells.next++
+    if (!(at in cells.values)) cells.values[at] = initial
+    return cells.values[at] as T
+  }
+  const react = {
+    useRef: <T>(current: T) => cell({ current }),
+    useCallback: <T>(fn: T) => fn,
+    useEffect: (run: () => void) => run(),
+    useReducer: <S, A>(reducer: (state: S, action: A) => S, initial: S) => {
+      const held = cell({ state: initial })
+      return [held.state, (action: A) => void (held.state = reducer(held.state, action))]
+    },
+  }
+  return { react, cells }
+})
+
+vi.mock("react", () => react)
+vi.mock("@/lib/drain-registry", () => ({ waitForDrain: async () => {} }))
+
+import { useDebateEngine } from "@/hooks/useDebateEngine"
+
+const PANEL: Provider[] = ["perplexity", "claude", "gpt", "gemini"]
+const TOO_LONG = "This chat is too long for one question. Start a new one or attach less."
+
+type Body = { messages: Message[]; provider: Provider; phase: string; sources?: unknown[] }
+let chats: Body[]
+let verdicts: Body[]
+/** Whether a seat answers, by its request number (four a round). */
+let answers: (body: Body, round: number) => boolean
+/** Status of each verdict request in order; 200 past the end. */
+let verdictStatus: number[]
+let thinkHard: boolean
+
+function Page() {
+  return useDebateEngine({
+    locale: "en",
+    responseLength: "medium",
+    maxRounds: 3,
+    isAnonymous: false,
+    thinkHard,
+  })
+}
+
+const render = () => {
+  cells.next = 0
+  return Page()
+}
+
+/** Sends one question to the panel and returns the thread as the page shows it. */
+async function ask(text: string) {
+  await render().handleSendRef.current(text, "all", PANEL)
+  // Lets a verdict from between the rounds land.
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const { state } = render()
+  const shown = (sender: Message["sender"]) =>
+    state.messages.filter((m) => m.sender === sender && m.content).map((m) => m.content)
+  return { state, notes: shown("system"), cards: shown("verdict") }
+}
+
+const refused = { status: 413, error: "prompt_too_long" }
+
+beforeEach(() => {
+  cells.values = []
+  chats = []
+  verdicts = []
+  answers = () => true
+  verdictStatus = []
+  thinkHard = false
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body)) as Body
+    if (url === "/api/search") {
+      return Response.json({ sources: [{ title: "A", url: "https://a.com/", snippet: "a" }] })
+    }
+    if (url === "/api/consensus") {
+      verdicts.push(body)
+      const status = verdictStatus[verdicts.length - 1] ?? 200
+      if (status === 402) return Response.json({ error: "host_budget_exceeded" }, { status })
+      if (status !== 200) return Response.json({ error: "failed" }, { status })
+      return Response.json({
+        recommendedAnswer: `Verdict ${verdicts.length}.`,
+        voteSplit: "4/4 unanimous",
+        confidence: 80,
+        reasons: ["Cheaper"],
+        minorityView: "Red.",
+        oppositeCase: "Ten seats.",
+      })
+    }
+    const round = Math.floor(chats.push(body) / PANEL.length - 0.01) + 1
+    if (!answers(body, round)) {
+      return Response.json({ error: refused.error }, { status: refused.status })
+    }
+    const content = `${body.provider} in round ${round}`
+    return new Response(`data: ${JSON.stringify({ done: true, content })}\n\n`)
+  })
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe("a later round nobody answers", () => {
+  beforeEach(() => {
+    answers = (_body, round) => round === 1
+  })
+
+  it("asks for no other verdict and announces no round after it", async () => {
+    const { state, notes, cards } = await ask("Blue or red?")
+    expect(chats).toHaveLength(8)
+    expect(state.messages.filter((m) => m.content === TOO_LONG)).toHaveLength(4)
+    expect(verdicts).toHaveLength(1)
+    expect(notes).toEqual(["Round 2"])
+    expect(cards).toEqual(["Verdict 1."])
+    expect(state.verdict?.recommendedAnswer).toBe("Verdict 1.")
+    expect(state.showSummary).toBe(true)
+  })
+
+  it.each([402, 413])("keeps the verdict it has when another would get %i", async (status) => {
+    verdictStatus = [200, status, status]
+    const { notes, cards } = await ask("Blue or red?")
+    expect(cards).toEqual(["Verdict 1."])
+    expect(notes).toEqual(["Round 2"])
+  })
+
+  it("says why once when the only verdict was refused", async () => {
+    verdictStatus = [402, 402, 402]
+    const { notes, cards } = await ask("Blue or red?")
+    expect(verdicts).toHaveLength(1)
+    expect(cards).toEqual([])
+    expect(notes).toEqual(["Round 2", expect.stringContaining("free debates are maxed out")])
+  })
+
+  it("asks again when that verdict failed", async () => {
+    verdictStatus = [500]
+    const { cards } = await ask("Blue or red?")
+    expect(verdicts).toHaveLength(2)
+    expect(cards).toEqual(["Verdict 2."])
+  })
+
+  describe("in think hard", () => {
+    beforeEach(() => {
+      thinkHard = true
+    })
+
+    it("still asks once more with the web sources", async () => {
+      const { cards } = await ask("Blue or red?")
+      expect(verdicts.map((v) => v.sources?.length ?? 0)).toEqual([0, 1])
+      expect(cards).toEqual(["Verdict 2."])
+    })
+
+    it.each([402, 413])("keeps the first verdict when that one gets %i", async (status) => {
+      verdictStatus = [200, status, status, status, status]
+      const { notes, cards } = await ask("Blue or red?")
+      expect(cards).toEqual(["Verdict 1."])
+      expect(notes).toEqual(["Round 2"])
+    })
+  })
+})
+
+it("a round only one AI answers is the last, with one verdict on its answer", async () => {
+  answers = (body, round) => round === 1 || body.provider === "gpt"
+  const { notes, cards } = await ask("Blue or red?")
+  expect(notes).toEqual(["Round 2"])
+  expect(verdicts.map((v) => v.messages.length)).toEqual([5, 6])
+  expect(cards).toEqual(["Verdict 2."])
+})
+
+it("a follow-up only one AI answers gets one verdict and no second round", async () => {
+  await ask("Blue or red?")
+  verdicts = []
+  chats = []
+  answers = (body) => body.provider === "gpt"
+  const { notes, cards } = await ask("And for ten seats?")
+  expect(chats).toHaveLength(4)
+  expect(verdicts).toHaveLength(1)
+  expect(notes).toEqual(["Round 2", "Round 3"])
+  expect(cards).toEqual(["Verdict 3.", "Verdict 1."])
+})
+
+it("three answered rounds still get a verdict each", async () => {
+  const { notes, cards } = await ask("Blue or red?")
+  expect(chats.map((c) => c.phase)).toEqual([
+    ...PANEL.map(() => "opening"),
+    ...PANEL.map(() => "rebuttal"),
+    ...PANEL.map(() => "rebuttal"),
+  ])
+  expect(verdicts.map((v) => v.messages.length)).toEqual([5, 9, 13])
+  expect(notes).toEqual(["Round 2", "Round 3"])
+  expect(cards).toEqual(["Verdict 3."])
+})

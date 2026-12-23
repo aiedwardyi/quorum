@@ -2,8 +2,13 @@
 import { NextResponse } from "next/server"
 import type { Provider } from "@/types"
 import { authEnabled, requireUserKeys } from "@/lib/deploy-config"
-import { hasServerCreds } from "@/lib/host-credentials"
-import { estimateHostCallCents, releaseHostSpend, tryReserveHostSpend } from "@/lib/host-spend"
+import { hasServerCreds, hostModel } from "@/lib/host-credentials"
+import {
+  MAX_HOST_PROMPT_TOKENS,
+  estimateHostCallCents,
+  releaseHostSpend,
+  tryReserveHostSpend,
+} from "@/lib/host-spend"
 import { redactSecrets } from "@/lib/redact-secrets"
 
 export function isValidAccessCode(code: unknown): boolean {
@@ -137,10 +142,18 @@ export async function resolveUserProviderApiKey(
   logLabel: string,
   requestKey?: string,
   accessCode?: string,
-  options?: ResolveKeyOptions
+  options?: ResolveKeyOptions,
+  /** Estimated tokens of the prompt, for routes that send the chat. */
+  promptTokens = 0
 ): Promise<{ userApiKey?: string; blockedResponse?: NextResponse }> {
   const units = options?.units ?? 1
-  const cents = options?.cents ?? estimateHostCallCents(provider, units, options?.thinkHard)
+  const cents =
+    options?.cents ??
+    estimateHostCallCents(provider, units, options?.thinkHard, {
+      model: hostModel(provider, options?.thinkHard),
+      tokens: promptTokens,
+    })
+  const tooLong = promptTokens > MAX_HOST_PROMPT_TOKENS
 
   // Eligibility only - never burn free before budget is reserved.
   const soft = await softResolveProviderApiKey(provider, logLabel, requestKey, accessCode, {
@@ -155,6 +168,9 @@ export async function resolveUserProviderApiKey(
   }
 
   if (soft.status === "server") {
+    if (tooLong) {
+      return { blockedResponse: NextResponse.json({ error: "prompt_too_long" }, { status: 413 }) }
+    }
     const reserved = await tryReserveHostSpend(cents)
     if (!reserved.ok) {
       return { blockedResponse: budgetExceededResponse(provider) }
@@ -174,6 +190,7 @@ export async function resolveUserProviderApiKey(
 
   // Soft none: still try free claim after budget if the user may have a grant.
   if (
+    !tooLong &&
     requireUserKeys() &&
     hasServerCreds(provider) &&
     authEnabled() &&

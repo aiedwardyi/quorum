@@ -131,6 +131,10 @@ export async function* streamPerplexity(
   if (rest) yield rest
 }
 
+// Strong JSON nudge - Sonar is search-first and may still wrap prose.
+export const PERPLEXITY_JSON_RULE =
+  "\n\nReturn ONLY a single valid JSON object. No markdown fences, no citations, no prose outside the JSON."
+
 /** Non-streaming JSON verdict for /api/consensus (last-resort fallback). */
 export async function generatePerplexityVerdict({
   apiKey,
@@ -151,12 +155,8 @@ export async function generatePerplexityVerdict({
     body: JSON.stringify({
       model: "sonar-pro",
       max_tokens: 4096,
-      // Strong JSON nudge - Sonar is search-first and may still wrap prose.
       messages: [
-        {
-          role: "system",
-          content: `${systemPrompt}\n\nReturn ONLY a single valid JSON object. No markdown fences, no citations, no prose outside the JSON.`,
-        },
+        { role: "system", content: systemPrompt + PERPLEXITY_JSON_RULE },
         { role: "user", content: userPrompt },
       ],
       stream: false,

@@ -15,23 +15,34 @@ import { cleanResponse, sanitizeHeadings } from "@/lib/clean-response"
 import { hasDirectUrlReference, prioritizePerplexity } from "@/lib/url-access"
 import { waitForDrain } from "@/lib/drain-registry"
 import {
+  CANCELLED_NOTICE,
   getApiKeyPromptMessage,
   getBudgetExceededMessage,
+  getEmptyReplyMessage,
   getMissingApiKeyMessage,
+  getPromptTooLongMessage,
+  getProviderConfigMessage,
+  getTimedOutMessage,
   parse402FromResponse,
 } from "@/lib/api-key-errors"
 import { getClientKey, getAccessCode, isFirstRunKeyless } from "@/lib/client-api-keys"
 import { authEnabled } from "@/lib/deploy-config"
-import { isFailedPanelistRow, providersWithReplies } from "@/lib/vote-split"
+import {
+  canAskForVerdict,
+  getAIMessageCount,
+  isFailedPanelistRow,
+  providersWithReplies,
+} from "@/lib/vote-split"
 import {
   THINK_HARD_FIRST_TEXT_MS,
   THINK_HARD_STREAM_CAP_MS,
   withFastFallback,
 } from "@/lib/think-hard"
 import { sanitizeSources, searchQueryFor } from "@/lib/web-sources"
-import { capImages, stripImages } from "@/lib/image-parts"
+import { estimateTokens } from "@/lib/estimate-tokens"
+import { THREAD_LEAD, THREAD_TAIL, capImages, stripImages, threadParts } from "@/lib/image-parts"
 
-export { isFailedPanelistRow, providersWithReplies }
+export { canAskForVerdict, getAIMessageCount, isFailedPanelistRow, providersWithReplies }
 
 /* ---- Constants ---- */
 
@@ -39,6 +50,8 @@ export { isFailedPanelistRow, providersWithReplies }
 const MODEL_TIMEOUT_MS = 60_000
 
 const THINK_HARD_FAILED = "think_hard_failed"
+
+const PROMPT_TOO_LONG = "prompt_too_long"
 
 // The verdict waits at most this long past the panel for web sources.
 export const SEARCH_GRACE_MS = 2_000
@@ -80,14 +93,9 @@ export const SYSTEM_MESSAGES = {
     locale === "ko"
       ? "AI가 잠시 한도에 걸렸어요. 몇 초 기다렸다가 다시 보내 주세요."
       : "The AI hit a temporary rate limit. Wait a few seconds and send again.",
-  emptyResponse: (locale: Locale, provider: Provider) =>
-    locale === "ko"
-      ? `${DISPLAY_NAMES[provider]}가 이번 라운드에 답하지 못했어요.`
-      : `${DISPLAY_NAMES[provider]} couldn't reply this round.`,
+  emptyResponse: (locale: Locale, provider: Provider) => getEmptyReplyMessage(provider, locale),
   providerConfigError: (locale: Locale, provider: Provider) =>
-    locale === "ko"
-      ? `${DISPLAY_NAMES[provider]}를 시작하지 못했어요. Vertex 자격 증명 JSON이 잘못됐거나 잘렸습니다. .env.local의 GOOGLE_APPLICATION_CREDENTIALS_JSON을 한 줄로 쓰거나 작은따옴표로 감싸 주세요.`
-      : `${DISPLAY_NAMES[provider]} couldn't start: Vertex credentials JSON is invalid or truncated. Put GOOGLE_APPLICATION_CREDENTIALS_JSON on one line, or wrap the JSON in single quotes.`,
+    getProviderConfigMessage(provider, locale),
   missingApiKey: (locale: Locale, provider: Provider) => getMissingApiKeyMessage(provider, locale),
   missingConsensusKey: (locale: Locale, signedIn = false) => {
     if (authEnabled() && !signedIn) {
@@ -190,6 +198,8 @@ function fetchConsensus(
   })
 }
 
+type VerdictRequest = ReturnType<typeof fetchConsensusWithFallback>
+
 /** Think-hard verdict; any failure retries once in fast mode so she never sees a think-hard error. */
 export function fetchConsensusWithFallback(
   messages: Message[],
@@ -217,7 +227,11 @@ export function fetchConsensusWithFallback(
 }
 
 /** Think hard web search for the verdict; any failure is an empty list, never an error. */
-export async function fetchSources(query: string, isAnonymous: boolean): Promise<WebSource[]> {
+export async function fetchSources(
+  query: string,
+  isAnonymous: boolean,
+  chatTokens: number
+): Promise<WebSource[]> {
   try {
     const userApiKey = isAnonymous ? getClientKey("perplexity") : ""
     const accessCode = getAccessCode()
@@ -226,6 +240,7 @@ export async function fetchSources(query: string, isAnonymous: boolean): Promise
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         query,
+        chatTokens,
         ...(userApiKey ? { userApiKey } : {}),
         ...(accessCode ? { accessCode } : {}),
       }),
@@ -243,11 +258,15 @@ export function startVerdictSearch(
   text: string,
   thinkHard: boolean,
   panelSize: number,
-  isAnonymous: boolean
+  isAnonymous: boolean,
+  messages: Message[]
 ): Promise<WebSource[]> | null {
   const query = searchQueryFor(text)
   if (!thinkHard || panelSize < 2 || !query) return null
-  return fetchSources(query, isAnonymous)
+  const chatText = threadParts(getApiMessages(messages), THREAD_LEAD, THREAD_TAIL)
+    .map((part) => ("text" in part ? part.text : ""))
+    .join("")
+  return fetchSources(query, isAnonymous, estimateTokens(chatText))
 }
 
 /** Resolves to the sources, or [] if they are not in within graceMs. */
@@ -266,26 +285,17 @@ export function awaitSources(
 }
 
 /** Prefer the server's plain-language message; fall back by status. */
-async function consensusFailureMessage(res: Response, locale: Locale): Promise<string> {
+export async function consensusFailureMessage(res: Response, locale: Locale): Promise<string> {
   try {
     const body = (await res.json()) as { message?: unknown; error?: unknown }
     if (typeof body.message === "string" && body.message.trim()) return body.message.trim()
   } catch {
     // ignore non-JSON error bodies
   }
+  if (res.status === 413) return getPromptTooLongMessage(locale)
   if (res.status === 504 || res.status === 408) return SYSTEM_MESSAGES.analysisTimeout(locale)
   if (res.status === 429) return SYSTEM_MESSAGES.analysisRateLimited(locale)
   return SYSTEM_MESSAGES.analysisFailed(locale)
-}
-
-export function getAIMessageCount(messages: Message[]): number {
-  return messages.filter(
-    (m) =>
-      m.sender !== "user" &&
-      m.sender !== "system" &&
-      m.sender !== "verdict" &&
-      !isFailedPanelistRow(m)
-  ).length
 }
 
 /** First wave is parallel and blind. Extra rounds are argument passes that see prior takes. */
@@ -434,6 +444,7 @@ export function providerFailureCopy(
   if (isProviderConfigError(errorMessage)) {
     return SYSTEM_MESSAGES.providerConfigError(locale, provider)
   }
+  if (errorMessage === PROMPT_TOO_LONG) return getPromptTooLongMessage(locale)
   return SYSTEM_MESSAGES.emptyResponse(locale, provider)
 }
 
@@ -701,7 +712,7 @@ export function useDebateEngine(config: {
             // Release the unused stream so we don't keep the upstream connection
             // open after a newer session has taken over.
             if (!controller.signal.aborted) controller.abort()
-            failPlaceholder("Response cancelled.")
+            failPlaceholder(CANCELLED_NOTICE)
             return null
           }
 
@@ -732,6 +743,7 @@ export function useDebateEngine(config: {
             clearTypingIfCurrentSession()
             return null
           }
+          if (res.status === 413) throw new Error(PROMPT_TOO_LONG)
           if (!res.ok) throw new Error(`API error: ${res.status}`)
           if (!res.body) throw new Error("No response body")
 
@@ -754,7 +766,7 @@ export function useDebateEngine(config: {
           // If loop exited due to stop/session change, don't overwrite newer state
           if (cancelled) {
             if (isEmptyProviderReply(fullContent, false)) {
-              failPlaceholder("Response cancelled.")
+              failPlaceholder(CANCELLED_NOTICE)
             }
             clearTypingIfCurrentSession()
             return null
@@ -782,7 +794,7 @@ export function useDebateEngine(config: {
               sessionIdRef.current === sessionId && !stopRef.current && !stoppingRef.current
             if (wasTimeout && thinkHard) return THINK_HARD_FAILED
             clearTypingIfCurrentSession()
-            const msg = wasTimeout ? `${DISPLAY_NAMES[provider]} timed out.` : "Response cancelled."
+            const msg = wasTimeout ? getTimedOutMessage(provider) : CANCELLED_NOTICE
             logDebate("callModel:abort", { provider, wasTimeout })
             failPlaceholder(msg)
             return null
@@ -790,7 +802,8 @@ export function useDebateEngine(config: {
           // Covers transport errors and the route's {error} channel. Raw upstream errors are unactionable in a bubble - show a short fallback and keep detail in logDebate.
           const errorMsg = err instanceof Error ? err.message : "Unknown error"
           logDebate("callModel:error", { provider, error: errorMsg, thinkHard })
-          if (thinkHard) return THINK_HARD_FAILED
+          // Fast mode sends the same text, so a refused length is final.
+          if (thinkHard && errorMsg !== PROMPT_TOO_LONG) return THINK_HARD_FAILED
           clearTypingIfCurrentSession()
           failPlaceholder(providerFailureCopy(errorMsg, locale, provider))
           return null
@@ -808,7 +821,7 @@ export function useDebateEngine(config: {
             logDebate("callModel:fast-fallback", { provider })
             if (stopRef.current || sessionIdRef.current !== sessionId) {
               clearTypingIfCurrentSession()
-              failPlaceholder("Response cancelled.")
+              failPlaceholder(CANCELLED_NOTICE)
               return null
             }
             // A partial think-hard answer is replaced, never appended to.
@@ -843,7 +856,12 @@ export function useDebateEngine(config: {
       roundIndex: number,
       /** Original panel so Gemini stays the verdict writer even if it empty-failed as a panelist. */
       consensusModels: Provider[]
-    ): Promise<{ msgs: Message[]; done: boolean; roundReplies: Message[] }> => {
+    ): Promise<{
+      msgs: Message[]
+      done: boolean
+      roundReplies: Message[]
+      verdict?: VerdictRequest
+    }> => {
       const blind = isBlindRound(roundIndex)
       const snapshot = blind
         ? messagesForBlindRound(currentMessages)
@@ -878,9 +896,11 @@ export function useDebateEngine(config: {
       }
 
       // After each intermediate round: fire-and-forget confidence update (does not block next round).
-      if (updateConfidence && getAIMessageCount(msgs) >= 2 && activeModels.length >= 2) {
+      // Under two replies there is no next round, and the final verdict covers this one.
+      let verdict: VerdictRequest | undefined
+      if (updateConfidence && providersWithReplies(roundReplies, activeModels).length >= 2) {
         const consensusMsgs = getConsensusMessages(messagesReadyForConsensus(msgs))
-        fetchConsensusWithFallback(
+        verdict = fetchConsensusWithFallback(
           consensusMsgs,
           locale,
           responseLength,
@@ -888,8 +908,11 @@ export function useDebateEngine(config: {
           consensusModels,
           thinkHardRef.current
         )
-          .then(async ({ result: res }) => {
+        verdict
+          .then(async ({ result: response }) => {
             if (sessionIdRef.current !== sessionId || stopRef.current) return
+            // The final card may read this same response, and a body reads only once.
+            const res = response.clone()
             if (res.status === 402) {
               // Budget wall stays silent here - the chat calls surface it.
               const blocked = await parse402FromResponse(res)
@@ -914,7 +937,7 @@ export function useDebateEngine(config: {
           })
       }
 
-      return { msgs, done: false, roundReplies }
+      return { msgs, done: false, roundReplies, verdict }
     },
     [callModel, locale, responseLength, onApiKeyRequired]
   )
@@ -989,7 +1012,8 @@ export function useDebateEngine(config: {
             text,
             thinkHardRef.current,
             orderedModels.length,
-            isAnonymousRef.current
+            isAnonymousRef.current,
+            allMessages
           )
           let msgs = allMessages
           // Read from ref to avoid stale closure when auto-sending on mount
@@ -997,6 +1021,8 @@ export function useDebateEngine(config: {
           let stoppedEarly = false
 
           let panel = orderedModels
+          // The verdict on the answers in msgs, when one was already asked for between rounds.
+          let asked: VerdictRequest | undefined
           for (let r = 0; r < rounds; r++) {
             if (stopRef.current || sessionIdRef.current !== thisSession) break
             if (r > 0 && panel.length < 2) break
@@ -1013,12 +1039,13 @@ export function useDebateEngine(config: {
             }
             msgs = result.msgs
             panel = providersWithReplies(result.roundReplies, orderedModels)
+            if (panel.length > 0) asked = result.verdict
             if (result.done) {
               stoppedEarly = true
               break
             }
             // Insert round divider between rounds (not after the last)
-            if (orderedModels.length >= 2 && r < rounds - 1) {
+            if (panel.length >= 2 && r < rounds - 1) {
               const roundDivider = createSystemMessage(SYSTEM_MESSAGES.round(locale, r + 2), locale)
               dispatch({ type: "ADD_MESSAGE", message: roundDivider })
               msgs = [...msgs, roundDivider]
@@ -1036,23 +1063,30 @@ export function useDebateEngine(config: {
             orderedModels.length >= 2
           ) {
             const ready = messagesReadyForConsensus(msgs)
-            const aiCount = getAIMessageCount(ready)
-            if (aiCount >= 2) {
+            if (canAskForVerdict(ready)) {
               const analyzingMsg = createSystemMessage(SYSTEM_MESSAGES.analyzing(locale), locale)
               dispatch({ type: "ADD_MESSAGE", message: analyzingMsg })
               msgs = [...msgs, analyzingMsg]
 
               try {
                 const sources = await awaitSources(pendingSources)
-                const { result: res, fellBack } = await fetchConsensusWithFallback(
-                  getConsensusMessages(ready),
-                  locale,
-                  responseLength,
-                  isAnonymousRef.current,
-                  orderedModels,
-                  thinkHardRef.current,
-                  sources
-                )
+                const earlier = asked?.catch(() => undefined)
+                // Web sources make it a new request; without them these answers were already asked about.
+                let final = sources.length ? undefined : await earlier
+                if (!final || final.result.status >= 500) {
+                  final = await fetchConsensusWithFallback(
+                    getConsensusMessages(ready),
+                    locale,
+                    responseLength,
+                    isAnonymousRef.current,
+                    orderedModels,
+                    thinkHardRef.current,
+                    sources
+                  )
+                  const kept = final.result.ok ? undefined : await earlier
+                  if (kept?.result.ok) final = kept
+                }
+                const { result: res, fellBack } = final
 
                 // Guard: if user stopped during fetch, let handleStop own the verdict
                 if (stopRef.current || stoppingRef.current) {
@@ -1174,8 +1208,7 @@ export function useDebateEngine(config: {
 
     // Fetch consensus on what we have so far
     const currentMessages = messagesReadyForConsensus(messagesRef.current)
-    const aiCount = getAIMessageCount(currentMessages)
-    if (aiCount >= 2) {
+    if (canAskForVerdict(currentMessages)) {
       // Reuse existing "Analyzing..." divider if the normal flow already created one
       const existingAnalyzing = currentMessages.find(
         (m) => m.sender === "system" && m.content === SYSTEM_MESSAGES.analyzing(locale)
