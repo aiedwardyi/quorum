@@ -182,7 +182,8 @@ async function parsePDF(
   file: File,
   options?: ParseOptions
 ): Promise<{ text: string; usedOCR: boolean }> {
-  const pdfjsLib = await import("pdfjs-dist")
+  // The legacy build keeps older browsers working; the public worker is its pair.
+  const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs")
 
   pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs"
 
