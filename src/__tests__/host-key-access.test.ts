@@ -275,7 +275,7 @@ describe("long chats on the host's keys", () => {
     const fixed = {
       gemini: [3, 18],
       claude: [10, 24],
-      gpt: [8, 11],
+      gpt: [8, 8],
       perplexity: [6, 8],
     }[provider][Number(hard)]
     expect(await reserve(20_000)).toBe(fixed)

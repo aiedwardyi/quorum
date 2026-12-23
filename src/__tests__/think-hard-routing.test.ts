@@ -76,16 +76,16 @@ describe("think hard model routing", () => {
   })
 
   it.each([
-    ["the host's key", undefined, "high"],
-    ["a visitor's own key", "k", "low"],
-  ])("on: Claude runs Opus 5.6 on %s", async (_name, key, effort) => {
+    ["the host's key", undefined],
+    ["a visitor's own key", "k"],
+  ])("on: Claude runs Opus 5.6 at low effort on %s", async (_name, key) => {
     vi.stubEnv("ANTHROPIC_API_KEY", "host-key")
     await drain(streamClaude("sys", messages, undefined, 10240, key, true))
     vi.unstubAllEnvs()
     const params = anthropicCreateMock.mock.calls[0][0]
     expect(params.model).toBe("claude-opus-5-6")
     expect(params.thinking).toEqual({ type: "adaptive" })
-    expect(params.output_config).toEqual({ effort })
+    expect(params.output_config).toEqual({ effort: "low" })
     expect(claudeModelParams(true).model).toBe("claude-opus-5-6")
   })
 
@@ -150,15 +150,15 @@ describe("think hard model routing", () => {
   })
 
   it.each([
-    ["the host's key", undefined, "high"],
-    ["a visitor's own key", "k", "low"],
-  ])("on: GPT runs gpt-6.2-sol on %s", async (_name, key, effort) => {
+    ["the host's key", undefined],
+    ["a visitor's own key", "k"],
+  ])("on: GPT runs gpt-6.2-sol at its lowest effort on %s", async (_name, key) => {
     vi.stubEnv("OPENAI_API_KEY", "host-key")
     await drain(streamGPT("sys", messages, undefined, 10240, key, true))
     vi.unstubAllEnvs()
     const params = openaiCreateMock.mock.calls[0][0]
     expect(params.model).toBe("gpt-6.2-sol")
-    expect(params.reasoning_effort).toBe(effort)
+    expect(params.reasoning_effort).toBe("low")
     expect(params.max_completion_tokens).toBe(10240)
     expect(params).not.toHaveProperty("max_tokens")
     expect(gptModelParams(false, 1).model).toBe("gpt-6-luna")

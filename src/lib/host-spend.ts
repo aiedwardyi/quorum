@@ -15,12 +15,12 @@ const ESTIMATE_CENTS: Record<Provider, number> = {
   perplexity: 6,
 }
 
-// Think hard per call at 20k input at the cache write price (Neon's from 2027-01-12) + 3k output
-// + 4k thinking (Neon at high measured up to 2.2k), Perplexity's high-context request fee.
+// Think hard per call at 20k input at the cache write price (Neon's from 2027-01-12) + 3k output,
+// with 4k thinking for Neon and the Opus verdict, which run at high; Perplexity's high-context fee.
 const THINK_HARD_ESTIMATE_CENTS: Record<Provider, number> = {
   gemini: 18,
   claude: 24,
-  gpt: 11,
+  gpt: 8,
   perplexity: 8,
 }
 
