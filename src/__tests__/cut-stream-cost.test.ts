@@ -45,15 +45,15 @@ describe("estimates", () => {
 
   it("fills only what the provider hasn't reported", () => {
     const seen: ModelUsage[] = []
-    const usage = streamUsage("gpt-4o", "a".repeat(400), (u) => seen.push(u))
+    const usage = streamUsage("gpt-6-luna", "a".repeat(400), (u) => seen.push(u))
     usage.started()
-    expect(seen.at(-1)).toEqual({ model: "gpt-4o", inputTokens: 100, outputTokens: 0 })
+    expect(seen.at(-1)).toEqual({ model: "gpt-6-luna", inputTokens: 100, outputTokens: 0 })
     usage.text("b".repeat(10))
     usage.text("b".repeat(10))
     expect(seen.at(-1)?.outputTokens).toBe(5)
     usage.exact({ inputTokens: 90, cacheReadTokens: 10 })
     expect(seen.at(-1)).toEqual({
-      model: "gpt-4o",
+      model: "gpt-6-luna",
       inputTokens: 90,
       cacheReadTokens: 10,
       outputTokens: 5,

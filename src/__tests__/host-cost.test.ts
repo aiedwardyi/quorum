@@ -23,7 +23,7 @@ const DAY = "2026-10-17"
 
 describe("usage cents", () => {
   it("claude bills cache reads and writes at their own rates", () => {
-    const usage = claudeUsage("claude-opus-5-5", {
+    const usage = claudeUsage("claude-opus-5-6", {
       input_tokens: 16,
       output_tokens: 639,
       cache_read_input_tokens: 1000,
@@ -39,7 +39,7 @@ describe("usage cents", () => {
   })
 
   it("gpt splits cached input out of prompt tokens; reasoning is in completion", () => {
-    const usage = gptUsage("gpt-6.1-sol", {
+    const usage = gptUsage("gpt-6.2-sol", {
       prompt_tokens: 1000,
       completion_tokens: 300,
       total_tokens: 1300,
@@ -131,7 +131,7 @@ describe("log host cost", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
     upsertMock.mockRejectedValueOnce(new Error("db down"))
     expect(() =>
-      logHostUsage("gpt", { model: "gpt-4o", inputTokens: 10, outputTokens: 10 })
+      logHostUsage("gpt", { model: "gpt-6-luna", inputTokens: 10, outputTokens: 10 })
     ).not.toThrow()
     await vi.waitFor(() => expect(error).toHaveBeenCalled())
     error.mockRestore()
@@ -165,7 +165,7 @@ describe("gpt include_usage", () => {
     expect(text).toBe("Hello there.")
     expect(createMock.mock.calls[0][0].stream_options).toEqual({ include_usage: true })
     expect(onUsage).toHaveBeenLastCalledWith({
-      model: "gpt-4o",
+      model: "gpt-6-luna",
       inputTokens: 50,
       outputTokens: 3,
       cacheReadTokens: 0,

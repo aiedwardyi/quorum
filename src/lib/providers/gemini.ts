@@ -38,8 +38,8 @@ export function geminiThinking(thinkHard: boolean) {
   return thinkHard ? GEMINI_LIGHT_THINKING : GEMINI_NO_THINKING
 }
 
-// 3.8 shares Google's global capacity pool and can 429 or stall for a minute; 2.5 Flash then answers.
-export const GEMINI_FALLBACK_MODEL = "gemini-2.5-flash"
+// 3.8 shares Google's global capacity pool and can 429 or stall for a minute; 3.5 Flash-Lite then answers.
+export const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 // 3.8's first text normally lands in ~2s; CloudFront cuts a silent response at 30s.
 export const GEMINI_FIRST_TEXT_MS = 8_000
 export const GEMINI_THINK_HARD_FIRST_TEXT_MS = 15_000
@@ -56,7 +56,7 @@ export function noteGeminiPrimaryFailure(): void {
   primaryCoolUntil = Date.now() + GEMINI_PRIMARY_COOLDOWN_MS
 }
 
-/** One-shot call on 3.8, redone on 2.5 Flash if it fails or misses `primaryMs`. */
+/** One-shot call on 3.8, redone on 3.5 Flash-Lite if it fails or misses `primaryMs`. */
 export async function withGeminiFallback<T>(
   run: (modelName: string) => Promise<T>,
   primaryMs: number,
@@ -86,7 +86,7 @@ export async function withGeminiFallback<T>(
   }
 }
 
-// 2.5 rejects thinkingLevel, so think hard gets a token budget instead.
+// Think hard gets a small token budget on 3.5 Flash-Lite, which also accepts budget 0.
 export function vertexThinking(modelName: string, thinkHard: boolean) {
   if (modelName === GEMINI_MODEL) return geminiThinking(thinkHard)
   return { thinkingConfig: { thinkingBudget: thinkHard ? 1024 : 0 } }

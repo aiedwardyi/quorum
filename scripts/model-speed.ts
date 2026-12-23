@@ -1,15 +1,20 @@
-/** TTFT benchmark for model candidates. Usage: npx tsx scripts/model-speed.ts <claude|gpt|gemini|verdict> [runs] */
+/** Speed benchmark for model candidates. Usage: npx tsx scripts/model-speed.ts <slot> [runs] */
 import { readFileSync } from "node:fs"
 import Anthropic from "@anthropic-ai/sdk"
 import OpenAI from "openai"
 import { VertexAI } from "@google-cloud/vertexai"
 import { buildUserContent } from "../src/lib/providers/claude"
+import { geminiAnswerText } from "../src/lib/providers/gemini"
 import { loadGoogleApplicationCredentialsJson } from "../src/lib/google-credentials"
 import { redactSecrets } from "../src/lib/redact-secrets"
+import { THINK_HARD_EXTRA_TOKENS } from "../src/lib/think-hard"
 import type { Message } from "../src/types"
 
 const TIMEOUT_MS = 60_000
-const MAX_TOKENS = 1024
+// The app's own limits: medium length, the default.
+const MAX_TOKENS = 2048
+const THINK_HARD_MAX_TOKENS = MAX_TOKENS + THINK_HARD_EXTRA_TOKENS
+const VERDICT_MAX_TOKENS = 4096
 
 for (const file of [".env", ".env.local"]) {
   let text = ""
@@ -67,7 +72,13 @@ const VERDICT_THREAD = `Here is the discussion to analyze:
 
 4 model(s) produced a real reply. voteSplit denominator MUST be 4.`
 
-type Sample = { ttft: number; total: number; thoughtTokens: number; chars: number }
+type Sample = {
+  ttft: number
+  total: number
+  thoughtTokens: number
+  chars: number
+  finish: string
+}
 type Candidate = {
   label: string
   run: (name: string, signal: AbortSignal) => Promise<Sample>
@@ -84,10 +95,11 @@ function claude(model: string, extra: Record<string, unknown>): Candidate["run"]
     let ttft = -1
     let chars = 0
     let thinkingBlocks = 0
+    let finish = "none"
     const stream = await client.messages.create(
       {
         model,
-        max_tokens: MAX_TOKENS,
+        max_tokens: THINK_HARD_MAX_TOKENS,
         system: system(name),
         messages: [{ role: "user", content: buildUserContent(MESSAGES) }],
         stream: true,
@@ -103,27 +115,30 @@ function claude(model: string, extra: Record<string, unknown>): Candidate["run"]
         if (ttft < 0) ttft = Date.now() - t0
         chars += ev.delta.text.length
       }
+      if (ev.type === "message_delta") finish = ev.delta.stop_reason ?? finish
     }
-    return { ttft, total: Date.now() - t0, thoughtTokens: thinkingBlocks, chars }
+    return { ttft, total: Date.now() - t0, thoughtTokens: thinkingBlocks, chars, finish }
   }
 }
 
-function gpt(model: string, extra: Record<string, unknown>): Candidate["run"] {
+function gpt(model: string, extra: Record<string, unknown>, verdict = false): Candidate["run"] {
   return async (name, signal) => {
     const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
     const t0 = Date.now()
     let ttft = -1
     let chars = 0
     let reasoning = 0
+    let finish = "none"
     const stream = await client.chat.completions.create(
       {
         model,
         messages: [
-          { role: "system", content: system(name) },
-          { role: "user", content: THREAD },
+          { role: "system", content: verdict ? VERDICT_SYSTEM : system(name) },
+          { role: "user", content: verdict ? VERDICT_THREAD : THREAD },
         ],
         stream: true,
         stream_options: { include_usage: true },
+        ...(verdict ? { response_format: { type: "json_object" } } : {}),
         ...extra,
       } as OpenAI.Chat.ChatCompletionCreateParamsStreaming,
       { signal }
@@ -135,29 +150,33 @@ function gpt(model: string, extra: Record<string, unknown>): Candidate["run"] {
         chars += text.length
       }
       reasoning = chunk.usage?.completion_tokens_details?.reasoning_tokens ?? reasoning
+      finish = chunk.choices?.[0]?.finish_reason ?? finish
     }
-    return { ttft, total: Date.now() - t0, thoughtTokens: reasoning, chars }
+    return { ttft, total: Date.now() - t0, thoughtTokens: reasoning, chars, finish }
   }
 }
 
-function gemini(
-  model: string,
-  extra: Record<string, unknown>,
-  global = false,
-  verdict = false
-): Candidate["run"] {
+function gemini(model: string, extra: Record<string, unknown>, verdict = false): Candidate["run"] {
   return async (name, signal) => {
     const credentials = loadGoogleApplicationCredentialsJson()
+    // A short-lived token (gcloud auth print-access-token) works without a credentials file.
+    const token = process.env.VERTEX_ACCESS_TOKEN
+    const authClient = { getAccessToken: async () => ({ token }) } as never
     const vertex = new VertexAI({
       project: process.env.VERTEX_PROJECT_ID!,
-      location: global ? "global" : process.env.VERTEX_LOCATION!,
-      ...(global ? { apiEndpoint: "aiplatform.googleapis.com" } : {}),
-      ...(credentials ? { googleAuthOptions: { credentials } } : {}),
+      location: "global",
+      apiEndpoint: "aiplatform.googleapis.com",
+      ...(token
+        ? { googleAuthOptions: { authClient } }
+        : credentials
+          ? { googleAuthOptions: { credentials } }
+          : {}),
     })
     const m = vertex.getGenerativeModel({ model })
     const t0 = Date.now()
     let ttft = -1
     let chars = 0
+    let finish = "none"
     const result = await m.generateContentStream({
       systemInstruction: {
         role: "system",
@@ -165,92 +184,115 @@ function gemini(
       },
       contents: [{ role: "user", parts: [{ text: verdict ? VERDICT_THREAD : THREAD }] }],
       generationConfig: {
-        maxOutputTokens: MAX_TOKENS,
-        ...(verdict ? { responseMimeType: "application/json" } : {}),
+        ...(verdict ? { responseMimeType: "application/json" } : { maxOutputTokens: MAX_TOKENS }),
         ...extra,
       } as never,
     })
     for await (const chunk of result.stream) {
       if (signal.aborted) throw new Error("timeout")
-      const text = chunk.candidates?.[0]?.content?.parts?.[0]?.text
+      const text = geminiAnswerText(chunk.candidates?.[0]?.content?.parts)
       if (text) {
         if (ttft < 0) ttft = Date.now() - t0
         chars += text.length
       }
+      finish = chunk.candidates?.[0]?.finishReason ?? finish
     }
     const usage = (await result.response).usageMetadata as
       | { thoughtsTokenCount?: number }
       | undefined
-    return { ttft, total: Date.now() - t0, thoughtTokens: usage?.thoughtsTokenCount ?? 0, chars }
+    return {
+      ttft,
+      total: Date.now() - t0,
+      thoughtTokens: usage?.thoughtsTokenCount ?? 0,
+      chars,
+      finish,
+    }
   }
 }
 
+type GeminiRow = [label: string, model: string, thinkingConfig: Record<string, unknown>]
+
+const GEMINI_MAIN: GeminiRow[] = [
+  ["gemini-3.8-flash budget 0 (current)", "gemini-3.8-flash", { thinkingBudget: 0 }],
+  ["gemini-helium level MINIMAL", "gemini-helium", { thinkingLevel: "MINIMAL" }],
+  ["gemini-helium level LOW", "gemini-helium", { thinkingLevel: "LOW" }],
+]
+const GEMINI_THINK: GeminiRow[] = [
+  ["gemini-3.8-flash level LOW (current)", "gemini-3.8-flash", { thinkingLevel: "LOW" }],
+  ["gemini-helium level MEDIUM", "gemini-helium", { thinkingLevel: "MEDIUM" }],
+]
+const GEMINI_BACKUP: GeminiRow[] = [
+  ["gemini-2.5-flash budget 0 (old backup)", "gemini-2.5-flash", { thinkingBudget: 0 }],
+  ["gemini-3.5-flash-lite budget 0", "gemini-3.5-flash-lite", { thinkingBudget: 0 }],
+  ["gemini-3.5-flash budget 0", "gemini-3.5-flash", { thinkingBudget: 0 }],
+]
+
+const geminiSlot = (rows: GeminiRow[], verdict = false, extra: Record<string, unknown> = {}) => ({
+  name: "Gemini",
+  candidates: rows.map(([label, model, thinkingConfig]) => ({
+    label,
+    run: gemini(model, { ...extra, thinkingConfig }, verdict),
+  })),
+})
+
+const OPUS_THINKING = { thinking: { type: "adaptive" }, output_config: { effort: "low" } }
+const SOL_LIMITS = { max_completion_tokens: THINK_HARD_MAX_TOKENS, reasoning_effort: "low" }
+
+// First candidate = the model in use, so its first error stops the run.
 const SLOTS: Record<string, { name: string; candidates: Candidate[] }> = {
   claude: {
     name: "Claude",
     candidates: [
-      { label: "claude-sonnet-4-6 (current)", run: claude("claude-sonnet-4-6", {}) },
-      {
-        label: "claude-haiku-5-5 thinking off",
-        run: claude("claude-haiku-5-5", {
-          thinking: { type: "disabled" },
-          output_config: { effort: "low" },
-        }),
-      },
-      {
-        label: "claude-sonnet-5-5 thinking off",
-        run: claude("claude-sonnet-5-5", {
-          thinking: { type: "between_tools" },
-          output_config: { effort: "low" },
-        }),
-      },
+      { label: "claude-opus-5-5 effort low (old)", run: claude("claude-opus-5-5", OPUS_THINKING) },
+      { label: "claude-opus-5-6 effort low", run: claude("claude-opus-5-6", OPUS_THINKING) },
     ],
   },
   gpt: {
     name: "GPT",
     candidates: [
-      { label: "gpt-4o (current)", run: gpt("gpt-4o", { max_tokens: MAX_TOKENS }) },
+      { label: "gpt-4o (old)", run: gpt("gpt-4o", { max_tokens: MAX_TOKENS }) },
       {
         label: "gpt-6-luna reasoning none",
         run: gpt("gpt-6-luna", { max_completion_tokens: MAX_TOKENS, reasoning_effort: "none" }),
       },
     ],
   },
-  gemini: {
-    name: "Gemini",
+  "gpt-think": {
+    name: "GPT",
     candidates: [
-      { label: "gemini-2.5-flash (current)", run: gemini("gemini-2.5-flash", {}) },
+      { label: "gpt-6.1-sol effort low (old)", run: gpt("gpt-6.1-sol", SOL_LIMITS) },
+      { label: "gpt-6.2-sol effort low", run: gpt("gpt-6.2-sol", SOL_LIMITS) },
+    ],
+  },
+  "gpt-verdict": {
+    name: "GPT",
+    candidates: [
+      { label: "gpt-4o (old)", run: gpt("gpt-4o", { max_tokens: VERDICT_MAX_TOKENS }, true) },
       {
-        label: "gemini-3.8-flash global budget 0",
-        run: gemini("gemini-3.8-flash", { thinkingConfig: { thinkingBudget: 0 } }, true),
-      },
-      {
-        label: "gemini-3.8-flash global level LOW",
-        run: gemini("gemini-3.8-flash", { thinkingConfig: { thinkingLevel: "LOW" } }, true),
+        label: "gpt-6-luna reasoning none",
+        run: gpt(
+          "gpt-6-luna",
+          { max_completion_tokens: VERDICT_MAX_TOKENS, reasoning_effort: "none" },
+          true
+        ),
       },
     ],
   },
-}
-
-SLOTS.verdict = {
-  name: "Gemini",
-  candidates: [
-    { label: "gemini-2.5-flash (first verdict)", run: gemini("gemini-2.5-flash", {}, false, true) },
-    { label: "gemini-2.5-pro (continuation)", run: gemini("gemini-2.5-pro", {}, false, true) },
-    {
-      label: "gemini-3.8-flash global budget 0",
-      run: gemini("gemini-3.8-flash", { thinkingConfig: { thinkingBudget: 0 } }, true, true),
-    },
-    {
-      label: "gemini-3.8-flash global level LOW",
-      run: gemini("gemini-3.8-flash", { thinkingConfig: { thinkingLevel: "LOW" } }, true, true),
-    },
-  ],
+  gemini: geminiSlot(GEMINI_MAIN),
+  verdict: geminiSlot(GEMINI_MAIN, true),
+  "gemini-think": geminiSlot(GEMINI_THINK, false, { maxOutputTokens: THINK_HARD_MAX_TOKENS }),
+  "gemini-backup": geminiSlot(GEMINI_BACKUP),
+  "verdict-backup": geminiSlot(GEMINI_BACKUP, true),
 }
 
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b)
   return s[Math.floor(s.length / 2)]
+}
+
+const p90 = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b)
+  return s[Math.ceil(s.length * 0.9) - 1]
 }
 
 async function timed(c: Candidate, name: string): Promise<Sample | string> {
@@ -271,48 +313,39 @@ async function main() {
   const slot = SLOTS[slotKey]
   if (!slot) throw new Error(`slot must be one of: ${Object.keys(SLOTS).join(", ")}`)
 
-  const results = new Map<string, Sample[]>()
+  const results = new Map<string, Sample[]>(slot.candidates.map((c) => [c.label, []]))
   const errors = new Map<string, string>()
-  const live = new Set<string>()
 
-  for (const c of slot.candidates) {
-    const warm = await timed(c, slot.name)
-    if (typeof warm === "string") {
-      errors.set(c.label, warm)
-      console.log(`${c.label}: warmup FAILED: ${warm}`)
-    } else {
-      live.add(c.label)
-      results.set(c.label, [])
-      console.log(`${c.label}: warmup ok ttft=${warm.ttft}ms thought=${warm.thoughtTokens}`)
-    }
-  }
-
-  for (let i = 0; i < runs; i++) {
+  // One call at a time, candidates interleaved. An error drops its candidate; one on the model in use stops the run.
+  runs: for (let i = 0; i < runs; i++) {
     for (const c of slot.candidates) {
-      if (!live.has(c.label)) continue
+      if (errors.has(c.label)) continue
       const r = await timed(c, slot.name)
       if (typeof r === "string") {
+        errors.set(c.label, r)
         console.log(`run ${i + 1} ${c.label}: ERR ${r}`)
+        if (c === slot.candidates[0]) break runs
         continue
       }
       results.get(c.label)!.push(r)
       console.log(
-        `run ${i + 1} ${c.label}: ttft=${r.ttft}ms total=${r.total}ms thought=${r.thoughtTokens} chars=${r.chars}`
+        `run ${i + 1} ${c.label}: ttft=${r.ttft}ms total=${r.total}ms thought=${r.thoughtTokens} chars=${r.chars} finish=${r.finish}`
       )
     }
   }
 
-  console.log("\n| model | median TTFT | worst TTFT | median total | thought |")
-  console.log("|---|---|---|---|---|")
+  console.log("\n| model | runs | median TTFT | median total | p90 total | thought | error |")
+  console.log("|---|---|---|---|---|---|---|")
   for (const c of slot.candidates) {
-    const s = results.get(c.label)
-    if (!s || s.length === 0) {
-      console.log(`| ${c.label} | FAILED | - | - | ${errors.get(c.label) ?? "-"} |`)
+    const s = results.get(c.label)!
+    const error = errors.get(c.label) ?? "-"
+    if (s.length === 0) {
+      console.log(`| ${c.label} | 0 | - | - | - | - | ${error} |`)
       continue
     }
-    const ttfts = s.map((x) => x.ttft)
+    const totals = s.map((x) => x.total)
     console.log(
-      `| ${c.label} | ${median(ttfts)}ms | ${Math.max(...ttfts)}ms | ${median(s.map((x) => x.total))}ms | ${Math.max(...s.map((x) => x.thoughtTokens))} |`
+      `| ${c.label} | ${s.length} | ${median(s.map((x) => x.ttft))}ms | ${median(totals)}ms | ${p90(totals)}ms | ${Math.max(...s.map((x) => x.thoughtTokens))} | ${error} |`
     )
   }
 }

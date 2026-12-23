@@ -186,16 +186,16 @@ With `NEXT_PUBLIC_AUTH_ENABLED=true` and `REQUIRE_USER_API_KEYS=true`, each new 
 
 ## Tech Stack
 
-| Layer     | Technology                                                                                       |
-| --------- | ------------------------------------------------------------------------------------------------ |
-| Framework | Next.js 16, React 19, TypeScript 5                                                               |
-| Styling   | Tailwind CSS 4, shadcn/ui, Framer Motion                                                         |
-| AI Models | Gemini 3.8 Flash (Google AI Studio or Vertex AI), Perplexity Sonar Pro, Claude Haiku 5.5, GPT-4o |
-| Database  | PostgreSQL on Neon, Prisma 7                                                                     |
-| Auth      | NextAuth v5 + Google OAuth                                                                       |
-| Streaming | Server-Sent Events (SSE)                                                                         |
-| i18n      | English / Korean                                                                                 |
-| Themes    | Light, Solar, Dark, Tokyo, Rosé, Gruvbox, Mocha, Nord                                            |
+| Layer     | Technology                                                                                           |
+| --------- | ---------------------------------------------------------------------------------------------------- |
+| Framework | Next.js 16, React 19, TypeScript 5                                                                   |
+| Styling   | Tailwind CSS 4, shadcn/ui, Framer Motion                                                             |
+| AI Models | Gemini 3.8 Flash (Google AI Studio or Vertex AI), Perplexity Sonar Pro, Claude Haiku 5.5, GPT-6 Luna |
+| Database  | PostgreSQL on Neon, Prisma 7                                                                         |
+| Auth      | NextAuth v5 + Google OAuth                                                                           |
+| Streaming | Server-Sent Events (SSE)                                                                             |
+| i18n      | English / Korean                                                                                     |
+| Themes    | Light, Solar, Dark, Tokyo, Rosé, Gruvbox, Mocha, Nord                                                |
 
 ## Roadmap
 

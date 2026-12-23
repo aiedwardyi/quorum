@@ -36,7 +36,7 @@ function getModel(modelName: string) {
 }
 
 const OCR_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"])
-// Leaves room for a 2.5 Flash redo inside CloudFront's 30s cut.
+// Leaves room for a 3.5 Flash-Lite redo inside CloudFront's 30s cut.
 const OCR_PRIMARY_MS = 12_000
 
 const OCR_PROMPT = `You are an OCR engine. Extract EVERY character of text from these document page images verbatim, including text rendered as part of posters, price tables, schedules, charts, signs, and any other visual elements.

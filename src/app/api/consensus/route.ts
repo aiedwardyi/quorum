@@ -111,7 +111,7 @@ const HEDGING_PHRASES = [
 const MAX_MESSAGE_CHARS = 2000
 
 const VERDICT_DEADLINE_MS = 27_000
-// A stalled 3.8 verdict is redone on 2.5 Flash; both together leave the rest for the next provider.
+// A stalled 3.8 verdict is redone on 3.5 Flash-Lite; both together leave the rest for the next provider.
 const GEMINI_VERDICT_PRIMARY_MS = 12_000
 const GEMINI_VERDICT_BUDGET_MS = 20_000
 

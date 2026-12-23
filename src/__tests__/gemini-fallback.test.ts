@@ -134,17 +134,17 @@ describe("Gemini panelist fallback", () => {
     expect(streamMock.mock.calls.map((c) => c[0])).toEqual(["gemini-3.8-flash"])
   })
 
-  it("a 3.8 rate limit is answered by 2.5 Flash with thinking off", async () => {
+  it("a 3.8 rate limit is answered by 3.5 Flash-Lite with thinking off", async () => {
     streamMock.mockImplementation((model: string) =>
       model === "gemini-3.8-flash" ? rateLimited() : Promise.resolve(streamOf("Fallback."))
     )
     expect(await drain(streamGemini("sys", messages))).toBe("Fallback.")
     const [, fallback] = streamMock.mock.calls
-    expect(fallback[0]).toBe("gemini-2.5-flash")
+    expect(fallback[0]).toBe("gemini-3.5-flash-lite")
     expect(fallback[1].generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 })
   })
 
-  it("a 3.8 stall past the first-text deadline is answered by 2.5 Flash", async () => {
+  it("a 3.8 stall past the first-text deadline is answered by 3.5 Flash-Lite", async () => {
     vi.useFakeTimers()
     streamMock.mockImplementation((model: string) =>
       model === "gemini-3.8-flash" ? never() : Promise.resolve(streamOf("Fallback."))
@@ -154,7 +154,7 @@ describe("Gemini panelist fallback", () => {
     expect(await pending).toBe("Fallback.")
   })
 
-  it("an empty 3.8 reply is redone on 2.5 Flash, think hard on a token budget", async () => {
+  it("an empty 3.8 reply is redone on 3.5 Flash-Lite, think hard on a token budget", async () => {
     streamMock.mockImplementation(async (model: string) =>
       model === "gemini-3.8-flash" ? streamOf("") : streamOf("Fallback.")
     )
@@ -166,14 +166,14 @@ describe("Gemini panelist fallback", () => {
     })
   })
 
-  it("after a 3.8 failure the next seat goes straight to 2.5 Flash", async () => {
+  it("after a 3.8 failure the next seat goes straight to 3.5 Flash-Lite", async () => {
     streamMock.mockImplementation((model: string) =>
       model === "gemini-3.8-flash" ? rateLimited() : Promise.resolve(streamOf("Fallback."))
     )
     await drain(streamGemini("sys", messages))
     streamMock.mockClear()
     expect(await drain(streamGemini("sys", messages))).toBe("Fallback.")
-    expect(streamMock.mock.calls.map((c) => c[0])).toEqual(["gemini-2.5-flash"])
+    expect(streamMock.mock.calls.map((c) => c[0])).toEqual(["gemini-3.5-flash-lite"])
   })
 
   it("fallback usage is priced on the model that answered", async () => {
@@ -182,12 +182,12 @@ describe("Gemini panelist fallback", () => {
     )
     let last: ModelUsage | undefined
     await drain(streamGemini("sys", messages, undefined, 1024, undefined, false, (u) => (last = u)))
-    expect(last?.model).toBe("gemini-2.5-flash")
+    expect(last?.model).toBe("gemini-3.5-flash-lite")
   })
 })
 
 describe("Gemini verdict fallback", () => {
-  it("a 3.8 rate limit is answered by 2.5 Flash before Claude", async () => {
+  it("a 3.8 rate limit is answered by 3.5 Flash-Lite before Claude", async () => {
     contentMock.mockImplementation((model: string) =>
       model === "gemini-3.8-flash" ? rateLimited() : Promise.resolve(contentOf(verdict))
     )
@@ -195,7 +195,7 @@ describe("Gemini verdict fallback", () => {
     expect(res.status).toBe(200)
     expect(contentMock.mock.calls.map((c) => c[0])).toEqual([
       "gemini-3.8-flash",
-      "gemini-2.5-flash",
+      "gemini-3.5-flash-lite",
     ])
     expect(claudeVerdictMock).not.toHaveBeenCalled()
   })
@@ -246,7 +246,7 @@ describe("Gemini OCR", () => {
     expect(contentMock).not.toHaveBeenCalled()
   })
 
-  it("a 3.8 rate limit is read by 2.5 Flash and logged on 2.5", async () => {
+  it("a 3.8 rate limit is read by 3.5 Flash-Lite and logged on Flash-Lite", async () => {
     contentMock.mockImplementation((model: string) =>
       model === "gemini-3.8-flash"
         ? rateLimited()
@@ -261,15 +261,15 @@ describe("Gemini OCR", () => {
     await expect(res.json()).resolves.toEqual({ text: "처방전" })
     expect(contentMock.mock.calls.map((c) => c[0])).toEqual([
       "gemini-3.8-flash",
-      "gemini-2.5-flash",
+      "gemini-3.5-flash-lite",
     ])
     expect(logUsageMock).toHaveBeenCalledWith(
       "gemini",
-      expect.objectContaining({ model: "gemini-2.5-flash" })
+      expect.objectContaining({ model: "gemini-3.5-flash-lite" })
     )
   })
 
-  it("a 3.8 stall is read by 2.5 Flash well inside CloudFront's 30s", async () => {
+  it("a 3.8 stall is read by 3.5 Flash-Lite well inside CloudFront's 30s", async () => {
     vi.useFakeTimers()
     contentMock.mockImplementation((model: string) =>
       model === "gemini-3.8-flash" ? never() : Promise.resolve(contentOf("처방전"))

@@ -136,7 +136,7 @@ describe("image parts per provider", () => {
     })
   })
 
-  it("Gemini gets inlineData on 3.8 and again on the 2.5 redo", async () => {
+  it("Gemini gets inlineData on 3.8 and again on the 3.5 Flash-Lite redo", async () => {
     vertexStreamMock.mockImplementation(async (model: string) => {
       if (model === "gemini-3.8-flash") throw new Error("429 RESOURCE_EXHAUSTED")
       return vertexStream()
@@ -144,7 +144,7 @@ describe("image parts per provider", () => {
     expect(await drain(streamGemini("sys", withImage))).toBe("ok")
     expect(vertexStreamMock.mock.calls.map((c) => c[0])).toEqual([
       "gemini-3.8-flash",
-      "gemini-2.5-flash",
+      "gemini-3.5-flash-lite",
     ])
     for (const [, req] of vertexStreamMock.mock.calls) {
       expect(req.contents[0].parts[1]).toEqual({
