@@ -197,6 +197,8 @@ function fetchConsensus(
   })
 }
 
+type VerdictRequest = ReturnType<typeof fetchConsensusWithFallback>
+
 /** Think-hard verdict; any failure retries once in fast mode so she never sees a think-hard error. */
 export function fetchConsensusWithFallback(
   messages: Message[],
@@ -844,7 +846,12 @@ export function useDebateEngine(config: {
       roundIndex: number,
       /** Original panel so Gemini stays the verdict writer even if it empty-failed as a panelist. */
       consensusModels: Provider[]
-    ): Promise<{ msgs: Message[]; done: boolean; roundReplies: Message[] }> => {
+    ): Promise<{
+      msgs: Message[]
+      done: boolean
+      roundReplies: Message[]
+      verdict?: VerdictRequest
+    }> => {
       const blind = isBlindRound(roundIndex)
       const snapshot = blind
         ? messagesForBlindRound(currentMessages)
@@ -879,9 +886,11 @@ export function useDebateEngine(config: {
       }
 
       // After each intermediate round: fire-and-forget confidence update (does not block next round).
-      if (updateConfidence && canAskForVerdict(msgs) && activeModels.length >= 2) {
+      // Under two replies there is no next round, and the final verdict covers this one.
+      let verdict: VerdictRequest | undefined
+      if (updateConfidence && providersWithReplies(roundReplies, activeModels).length >= 2) {
         const consensusMsgs = getConsensusMessages(messagesReadyForConsensus(msgs))
-        fetchConsensusWithFallback(
+        verdict = fetchConsensusWithFallback(
           consensusMsgs,
           locale,
           responseLength,
@@ -889,8 +898,11 @@ export function useDebateEngine(config: {
           consensusModels,
           thinkHardRef.current
         )
-          .then(async ({ result: res }) => {
+        verdict
+          .then(async ({ result: response }) => {
             if (sessionIdRef.current !== sessionId || stopRef.current) return
+            // The final card may read this same response, and a body reads only once.
+            const res = response.clone()
             if (res.status === 402) {
               // Budget wall stays silent here - the chat calls surface it.
               const blocked = await parse402FromResponse(res)
@@ -915,7 +927,7 @@ export function useDebateEngine(config: {
           })
       }
 
-      return { msgs, done: false, roundReplies }
+      return { msgs, done: false, roundReplies, verdict }
     },
     [callModel, locale, responseLength, onApiKeyRequired]
   )
@@ -998,6 +1010,8 @@ export function useDebateEngine(config: {
           let stoppedEarly = false
 
           let panel = orderedModels
+          // The verdict on the answers in msgs, when one was already asked for between rounds.
+          let asked: VerdictRequest | undefined
           for (let r = 0; r < rounds; r++) {
             if (stopRef.current || sessionIdRef.current !== thisSession) break
             if (r > 0 && panel.length < 2) break
@@ -1014,12 +1028,13 @@ export function useDebateEngine(config: {
             }
             msgs = result.msgs
             panel = providersWithReplies(result.roundReplies, orderedModels)
+            if (panel.length > 0) asked = result.verdict
             if (result.done) {
               stoppedEarly = true
               break
             }
             // Insert round divider between rounds (not after the last)
-            if (orderedModels.length >= 2 && r < rounds - 1) {
+            if (panel.length >= 2 && r < rounds - 1) {
               const roundDivider = createSystemMessage(SYSTEM_MESSAGES.round(locale, r + 2), locale)
               dispatch({ type: "ADD_MESSAGE", message: roundDivider })
               msgs = [...msgs, roundDivider]
@@ -1044,15 +1059,23 @@ export function useDebateEngine(config: {
 
               try {
                 const sources = await awaitSources(pendingSources)
-                const { result: res, fellBack } = await fetchConsensusWithFallback(
-                  getConsensusMessages(ready),
-                  locale,
-                  responseLength,
-                  isAnonymousRef.current,
-                  orderedModels,
-                  thinkHardRef.current,
-                  sources
-                )
+                const earlier = asked?.catch(() => undefined)
+                // Web sources make it a new request; without them these answers were already asked about.
+                let final = sources.length ? undefined : await earlier
+                if (!final || final.result.status >= 500) {
+                  final = await fetchConsensusWithFallback(
+                    getConsensusMessages(ready),
+                    locale,
+                    responseLength,
+                    isAnonymousRef.current,
+                    orderedModels,
+                    thinkHardRef.current,
+                    sources
+                  )
+                  const kept = final.result.ok ? undefined : await earlier
+                  if (kept?.result.ok) final = kept
+                }
+                const { result: res, fellBack } = final
 
                 // Guard: if user stopped during fetch, let handleStop own the verdict
                 if (stopRef.current || stoppingRef.current) {
