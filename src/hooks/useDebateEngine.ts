@@ -27,7 +27,11 @@ import {
 } from "@/lib/api-key-errors"
 import { getClientKey, getAccessCode, isFirstRunKeyless } from "@/lib/client-api-keys"
 import { authEnabled } from "@/lib/deploy-config"
-import { isFailedPanelistRow, providersWithReplies } from "@/lib/vote-split"
+import {
+  countParticipatingModels,
+  isFailedPanelistRow,
+  providersWithReplies,
+} from "@/lib/vote-split"
 import {
   THINK_HARD_FIRST_TEXT_MS,
   THINK_HARD_STREAM_CAP_MS,
@@ -289,6 +293,11 @@ export function getAIMessageCount(messages: Message[]): number {
       m.sender !== "verdict" &&
       !isFailedPanelistRow(m)
   ).length
+}
+
+/** Two answers in the chat, and at least one of them to the newest question. */
+export function canAskForVerdict(messages: Message[]): boolean {
+  return getAIMessageCount(messages) >= 2 && countParticipatingModels(messages) > 0
 }
 
 /** First wave is parallel and blind. Extra rounds are argument passes that see prior takes. */
@@ -884,7 +893,7 @@ export function useDebateEngine(config: {
       }
 
       // After each intermediate round: fire-and-forget confidence update (does not block next round).
-      if (updateConfidence && getAIMessageCount(msgs) >= 2 && activeModels.length >= 2) {
+      if (updateConfidence && canAskForVerdict(msgs) && activeModels.length >= 2) {
         const consensusMsgs = getConsensusMessages(messagesReadyForConsensus(msgs))
         fetchConsensusWithFallback(
           consensusMsgs,
@@ -1042,8 +1051,7 @@ export function useDebateEngine(config: {
             orderedModels.length >= 2
           ) {
             const ready = messagesReadyForConsensus(msgs)
-            const aiCount = getAIMessageCount(ready)
-            if (aiCount >= 2) {
+            if (canAskForVerdict(ready)) {
               const analyzingMsg = createSystemMessage(SYSTEM_MESSAGES.analyzing(locale), locale)
               dispatch({ type: "ADD_MESSAGE", message: analyzingMsg })
               msgs = [...msgs, analyzingMsg]
@@ -1180,8 +1188,7 @@ export function useDebateEngine(config: {
 
     // Fetch consensus on what we have so far
     const currentMessages = messagesReadyForConsensus(messagesRef.current)
-    const aiCount = getAIMessageCount(currentMessages)
-    if (aiCount >= 2) {
+    if (canAskForVerdict(currentMessages)) {
       // Reuse existing "Analyzing..." divider if the normal flow already created one
       const existingAnalyzing = currentMessages.find(
         (m) => m.sender === "system" && m.content === SYSTEM_MESSAGES.analyzing(locale)

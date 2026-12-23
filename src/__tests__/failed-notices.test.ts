@@ -8,6 +8,7 @@ import { NextRequest } from "next/server"
 import { POST as consensusPOST } from "@/app/api/consensus/route"
 import {
   SYSTEM_MESSAGES,
+  canAskForVerdict,
   consensusFailureMessage,
   getApiMessages,
   providerFailureCopy,
@@ -127,6 +128,27 @@ describe("the app's own notices", () => {
     ]) {
       expect(isFailedPanelistRow(row(provider, saved))).toBe(true)
     }
+  })
+})
+
+describe("a second question", () => {
+  const first = [question, row("claude", "Honda."), row("gpt", "Honda."), row("verdict", "Honda.")]
+  const thread = [...first, row("user", "And for a family of six?")]
+
+  it.each([
+    ["too long", "This chat is too long for one question. Start a new one or attach less."],
+    ["unanswered", "GPT couldn't reply this round."],
+  ])("gets no verdict from the earlier answers when it is %s", (_why, notice) => {
+    expect(canAskForVerdict([...thread, row("claude", notice), row("gpt", notice)])).toBe(false)
+  })
+
+  it("gets one from a single new answer", () => {
+    expect(canAskForVerdict([...thread, row("claude", "Take the Odyssey.")])).toBe(true)
+  })
+
+  it("does not change the first: two answers make a verdict, one does not", () => {
+    expect(canAskForVerdict(first.slice(0, 3))).toBe(true)
+    expect(canAskForVerdict(first.slice(0, 2))).toBe(false)
   })
 })
 
