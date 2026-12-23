@@ -1120,8 +1120,10 @@ export function useDebateEngine(config: {
                     id: analyzingMsg.id,
                     content: failMsg,
                   })
-                } else if (sessionIdRef.current === thisSession) {
+                } else {
                   const result = await res.json()
+                  // A new chat can start while the answer downloads.
+                  if (sessionIdRef.current !== thisSession) return
 
                   if (!isValidVerdict(result)) {
                     logDebate("verdict:invalid", { type: typeof result })

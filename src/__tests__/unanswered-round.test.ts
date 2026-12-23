@@ -45,6 +45,8 @@ let answers: (body: Body, round: number) => boolean
 let verdictStatus: number[]
 /** Runs while a verdict is being written. */
 let duringVerdict: () => void
+/** Runs once a verdict's headers are in and its body is still coming. */
+let duringDownload: () => void
 let found: unknown[]
 let thinkHard: boolean
 
@@ -83,6 +85,7 @@ beforeEach(() => {
   answers = () => true
   verdictStatus = []
   duringVerdict = () => {}
+  duringDownload = () => {}
   found = [{ title: "A", url: "https://a.com/", snippet: "a" }]
   thinkHard = false
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -96,7 +99,7 @@ beforeEach(() => {
       const status = verdictStatus[nth - 1] ?? 200
       if (status === 402) return Response.json({ error: "host_budget_exceeded" }, { status })
       if (status !== 200) return Response.json({ error: "failed" }, { status })
-      return Response.json({
+      const verdict = JSON.stringify({
         recommendedAnswer: `Verdict ${nth}.`,
         voteSplit: "4/4 unanimous",
         confidence: 80,
@@ -104,6 +107,17 @@ beforeEach(() => {
         minorityView: "Red.",
         oppositeCase: "Ten seats.",
       })
+      const download = new ReadableStream(
+        {
+          pull: (body) => {
+            duringDownload()
+            body.enqueue(new TextEncoder().encode(verdict))
+            body.close()
+          },
+        },
+        { highWaterMark: 0 }
+      )
+      return new Response(download)
     }
     const round = Math.floor(chats.push(body) / PANEL.length - 0.01) + 1
     if (!answers(body, round)) {
@@ -235,6 +249,18 @@ describe("Stop", () => {
     expect(cards).toEqual(["Verdict 3."])
     expect(notes).toEqual(["Round 2", "Round 3"])
     expect(state.showSummary).toBe(true)
+  })
+
+  it("then a new chat while the verdict downloads leaves that chat empty", async () => {
+    duringDownload = () => {
+      if (verdicts.length !== 3) return
+      render().handleStop()
+      render().handleReset()
+    }
+    const { state } = await ask("Blue or red?")
+    expect(verdicts).toHaveLength(3)
+    expect(state.messages).toEqual([])
+    expect(state.verdict).toBeNull()
   })
 
   it("during the answers still asks for one on what is there", async () => {
