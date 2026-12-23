@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ModelUsage } from "@/lib/host-cost"
-import { THINK_HARD_EXTRA_TOKENS, THINK_HARD_FIRST_TEXT_MS } from "@/lib/think-hard"
+import {
+  THINK_HARD_EXTRA_TOKENS,
+  THINK_HARD_FIRST_TEXT_MS,
+  THINK_HARD_VERDICT_MS,
+} from "@/lib/think-hard"
 import type { Message } from "@/types"
 
 const streamMock = vi.hoisted(() => vi.fn())
@@ -431,6 +435,61 @@ describe("Gemini Helium on the host key", () => {
       "gemini",
       expect.objectContaining({ model: "gemini-helium" })
     )
+  })
+
+  describe("the think hard verdict on Opus", () => {
+    const ask = (thinkHard = true) => consensusPOST(post({ messages, thinkHard }))
+
+    beforeEach(() => {
+      claudeVerdictMock.mockResolvedValue(verdict)
+      fetchMock.mockImplementation(heliumReply(verdict))
+    })
+
+    it("is asked first, and a normal verdict stays on Helium", async () => {
+      expect((await ask()).status).toBe(200)
+      expect(claudeVerdictMock).toHaveBeenCalledTimes(1)
+      expect(claudeVerdictMock.mock.calls[0][0]).toMatchObject({ thinkHard: true })
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect((await ask(false)).status).toBe(200)
+      expect(claudeVerdictMock).toHaveBeenCalledTimes(1)
+      expect(sent()[0].url).toContain("/gemini-helium:generateContent")
+    })
+
+    it("falls to Helium when Opus fails", async () => {
+      claudeVerdictMock.mockRejectedValue(new Error("529 overloaded"))
+      expect((await ask()).status).toBe(200)
+      expect(claudeVerdictMock).toHaveBeenCalledTimes(1)
+      expect(sent().map((s) => s.config.thinkingConfig)).toEqual([{ thinkingLevel: "LOW" }])
+    })
+
+    it("falls to Helium when Opus stalls, and stops Opus", async () => {
+      vi.useFakeTimers()
+      claudeVerdictMock.mockImplementation(never)
+      const helium = heliumReply(verdict)
+      fetchMock.mockImplementation(async (url: string) => {
+        await new Promise((r) => setTimeout(r, 9_000))
+        return helium(url)
+      })
+      const pending = ask()
+      await vi.advanceTimersByTimeAsync(THINK_HARD_VERDICT_MS)
+      expect((await pending).status).toBe(200)
+      expect(claudeVerdictMock.mock.calls[0][0].signal.aborted).toBe(true)
+    })
+
+    it.each(["gemini", "claude"] as const)("a visitor's %s key keeps its order", async (own) => {
+      const candidates = [{ provider: "gemini" }, { provider: "claude" }].map((c) =>
+        c.provider === own ? { ...c, apiKey: "visitor-key" } : c
+      )
+      candidatesMock.mockResolvedValue({ candidates, lookupFailed: false })
+      expect((await ask()).status).toBe(200)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(claudeVerdictMock).not.toHaveBeenCalled()
+
+      fetchMock.mockImplementation(async () => new Response("{}", { status: 429 }))
+      contentMock.mockRejectedValue(new Error("429"))
+      expect((await ask()).status).toBe(200)
+      expect(claudeVerdictMock.mock.calls[0][0].thinkHard).toBe(false)
+    })
   })
 
   it.each([...failures.slice(0, 1), ["an empty reply", () => heliumReply("")("")] as const])(

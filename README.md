@@ -148,7 +148,7 @@ http://localhost:3000/api/auth/callback/google
 
 Gemini has two server-side auth paths (only relevant when serving your own keys):
 
-- Google AI Studio API key: set `GEMINI_API_KEY`. Answers and verdicts then run on Gemini Helium, Think hard answers on Gemini Neon; with Vertex also set up, it is the backup and reads pictures.
+- Google AI Studio API key: set `GEMINI_API_KEY`. Answers and verdicts then run on Gemini Helium, Think hard answers on Gemini Neon, and Think hard verdicts on Claude Opus 5.6 first if `ANTHROPIC_API_KEY` is set; with Vertex also set up, it is the backup and reads pictures.
 - Vertex AI ADC: leave `GEMINI_API_KEY` empty, set `VERTEX_PROJECT_ID` and `VERTEX_LOCATION`, then `gcloud auth application-default login`. Gemini 3.8 is served from the global endpoint, so Gemini calls ignore `VERTEX_LOCATION`.
 
 Then migrate the database and run:

@@ -8,7 +8,7 @@ import {
 } from "@/lib/providers/gemini"
 import { hasRealVertexProject } from "@/lib/vertex-config"
 
-/** The model a host-key call runs on; every verdict uses the normal one. */
+/** The model a host-key call runs on; a verdict uses the normal one, or Opus in think hard. */
 export function hostModel(provider: Provider, thinkHard = false): string {
   switch (provider) {
     case "gemini":

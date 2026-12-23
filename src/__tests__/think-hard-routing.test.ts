@@ -89,6 +89,36 @@ describe("think hard model routing", () => {
     expect(claudeModelParams(true).model).toBe("claude-opus-5-6")
   })
 
+  it.each([
+    [false, "claude-haiku-5-5", { type: "disabled" }, "low", 4096],
+    [true, "claude-opus-5-6", { type: "adaptive" }, "high", 4096 + 8192],
+  ])(
+    "the Claude verdict (think hard %s) runs %s",
+    async (thinkHard, model, thinking, effort, max) => {
+      const content = [
+        { type: "thinking", thinking: "" },
+        { type: "text", text: "{}" },
+      ]
+      anthropicCreateMock.mockResolvedValue({ content, usage: {} })
+      let used = ""
+      const text = await generateClaudeVerdict({
+        systemPrompt: "sys",
+        userPrompt: "user",
+        apiKey: "k",
+        thinkHard,
+        onUsage: (u) => (used = u.model),
+      })
+      expect(text).toBe("{}")
+      expect(anthropicCreateMock.mock.calls[0][0]).toMatchObject({
+        model,
+        thinking,
+        output_config: { effort },
+        max_tokens: max,
+      })
+      expect(used).toBe(model)
+    }
+  )
+
   it("on: Claude yields answer text only, never thinking deltas", async () => {
     anthropicCreateMock.mockResolvedValue(
       (async function* () {

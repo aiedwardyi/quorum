@@ -4,6 +4,7 @@ import type { Message } from "@/types"
 import { redactSecrets } from "@/lib/redact-secrets"
 import { streamUsage, type ModelUsage, type UsageSink } from "@/lib/host-cost"
 import { claudeImage } from "@/lib/image-parts"
+import { THINK_HARD_EXTRA_TOKENS } from "@/lib/think-hard"
 
 function getClient(userApiKey?: string) {
   const apiKey = userApiKey || process.env.ANTHROPIC_API_KEY
@@ -140,36 +141,35 @@ export async function* streamClaude(
   }
 }
 
-const CLAUDE_VERDICT_MODEL = "claude-haiku-5-5"
-
 /** Non-streaming JSON verdict for /api/consensus. */
 export async function generateClaudeVerdict({
   apiKey,
   systemPrompt,
   userPrompt,
+  thinkHard = false,
   signal,
   onUsage,
 }: {
   apiKey?: string
   systemPrompt: string
   userPrompt: string
+  thinkHard?: boolean
   signal?: AbortSignal
   onUsage?: UsageSink
 }): Promise<string> {
   const client = getClient(apiKey)
+  const params = claudeModelParams(thinkHard)
   try {
     const msg = await client.messages.create(
       {
-        model: CLAUDE_VERDICT_MODEL,
-        thinking: { type: "disabled" },
-        output_config: { effort: "low" },
-        max_tokens: 4096,
+        ...params,
+        max_tokens: 4096 + (thinkHard ? THINK_HARD_EXTRA_TOKENS : 0),
         system: systemPrompt,
         messages: [{ role: "user", content: userPrompt }],
       },
       { signal }
     )
-    onUsage?.(claudeUsage(CLAUDE_VERDICT_MODEL, msg.usage))
+    onUsage?.(claudeUsage(params.model, msg.usage))
     const text = msg.content.find((b) => b.type === "text")
     return text && text.type === "text" ? text.text : ""
   } catch (error) {

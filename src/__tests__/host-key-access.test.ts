@@ -291,6 +291,17 @@ describe("long chats on the host's keys", () => {
     expect(db.spend.centsUsed).toBe(6)
   })
 
+  it("a think hard verdict reserves Opus first, then each provider it falls to", async () => {
+    await verdictFor(messages, { thinkHard: true })
+    expect(sent.map((s) => s.model)).toEqual([
+      "claude-opus-5-6",
+      "gemini-helium",
+      "gpt-6-luna",
+      "sonar-pro",
+    ])
+    expect(db.spend.centsUsed).toBe(24 + 6 + 8 + 6)
+  })
+
   it("a verdict reserves again, at its own price, for each provider it falls to", async () => {
     const thread = messages.map((m) =>
       m.sender === "claude" ? { ...m, content: "가".repeat(99_000) } : m
