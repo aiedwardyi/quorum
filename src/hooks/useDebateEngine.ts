@@ -20,6 +20,7 @@ import {
   getBudgetExceededMessage,
   getEmptyReplyMessage,
   getMissingApiKeyMessage,
+  getPromptTooLongMessage,
   getProviderConfigMessage,
   getTimedOutMessage,
   parse402FromResponse,
@@ -43,6 +44,8 @@ export { isFailedPanelistRow, providersWithReplies }
 const MODEL_TIMEOUT_MS = 60_000
 
 const THINK_HARD_FAILED = "think_hard_failed"
+
+const PROMPT_TOO_LONG = "prompt_too_long"
 
 // The verdict waits at most this long past the panel for web sources.
 export const SEARCH_GRACE_MS = 2_000
@@ -265,13 +268,14 @@ export function awaitSources(
 }
 
 /** Prefer the server's plain-language message; fall back by status. */
-async function consensusFailureMessage(res: Response, locale: Locale): Promise<string> {
+export async function consensusFailureMessage(res: Response, locale: Locale): Promise<string> {
   try {
     const body = (await res.json()) as { message?: unknown; error?: unknown }
     if (typeof body.message === "string" && body.message.trim()) return body.message.trim()
   } catch {
     // ignore non-JSON error bodies
   }
+  if (res.status === 413) return getPromptTooLongMessage(locale)
   if (res.status === 504 || res.status === 408) return SYSTEM_MESSAGES.analysisTimeout(locale)
   if (res.status === 429) return SYSTEM_MESSAGES.analysisRateLimited(locale)
   return SYSTEM_MESSAGES.analysisFailed(locale)
@@ -433,6 +437,7 @@ export function providerFailureCopy(
   if (isProviderConfigError(errorMessage)) {
     return SYSTEM_MESSAGES.providerConfigError(locale, provider)
   }
+  if (errorMessage === PROMPT_TOO_LONG) return getPromptTooLongMessage(locale)
   return SYSTEM_MESSAGES.emptyResponse(locale, provider)
 }
 
@@ -731,6 +736,7 @@ export function useDebateEngine(config: {
             clearTypingIfCurrentSession()
             return null
           }
+          if (res.status === 413) throw new Error(PROMPT_TOO_LONG)
           if (!res.ok) throw new Error(`API error: ${res.status}`)
           if (!res.body) throw new Error("No response body")
 
@@ -789,7 +795,8 @@ export function useDebateEngine(config: {
           // Covers transport errors and the route's {error} channel. Raw upstream errors are unactionable in a bubble - show a short fallback and keep detail in logDebate.
           const errorMsg = err instanceof Error ? err.message : "Unknown error"
           logDebate("callModel:error", { provider, error: errorMsg, thinkHard })
-          if (thinkHard) return THINK_HARD_FAILED
+          // Fast mode sends the same text, so a refused length is final.
+          if (thinkHard && errorMsg !== PROMPT_TOO_LONG) return THINK_HARD_FAILED
           clearTypingIfCurrentSession()
           failPlaceholder(providerFailureCopy(errorMsg, locale, provider))
           return null

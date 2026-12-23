@@ -1,5 +1,6 @@
 /** App-side daily budget for host (server) API keys. BYOK is never counted. */
 import type { Provider } from "@/types"
+import { ratesFor } from "@/lib/model-prices"
 import { prisma } from "@/lib/prisma"
 import { seoulDay } from "@/lib/seoul-day"
 
@@ -23,6 +24,12 @@ const THINK_HARD_ESTIMATE_CENTS: Record<Provider, number> = {
   perplexity: 8,
 }
 
+// The guesses above cover input up to here; every token past it is reserved at list price.
+const ASSUMED_INPUT_TOKENS = 20_000
+
+/** Longest prompt, in estimated tokens, that a host key will pay for. */
+export const MAX_HOST_PROMPT_TOKENS = 200_000
+
 // Perplexity Search API: $5 per 1k requests, no token charge.
 export const SEARCH_ESTIMATE_CENTS = 1
 
@@ -34,9 +41,25 @@ export function getDailyBudgetCents(): number {
   return Math.round(usd * 100)
 }
 
-export function estimateHostCallCents(provider: Provider, units = 1, thinkHard = false): number {
+export type HostPrompt = { model: string; tokens: number }
+
+function extraInputCents({ model, tokens }: HostPrompt): number {
+  const extra = tokens - ASSUMED_INPUT_TOKENS
+  const rates = ratesFor(model, seoulDay(), tokens)
+  if (extra <= 0 || !rates) return 0
+  // USD per 1M tokens to cents.
+  return Math.ceil((extra * Math.max(rates.input, rates.cacheWrite ?? 0)) / 10_000)
+}
+
+export function estimateHostCallCents(
+  provider: Provider,
+  units = 1,
+  thinkHard = false,
+  prompt?: HostPrompt
+): number {
   const n = Number.isFinite(units) ? Math.max(1, Math.floor(units)) : 1
-  return (thinkHard ? THINK_HARD_ESTIMATE_CENTS : ESTIMATE_CENTS)[provider] * n
+  const fixed = (thinkHard ? THINK_HARD_ESTIMATE_CENTS : ESTIMATE_CENTS)[provider] * n
+  return fixed + (prompt ? extraInputCents(prompt) : 0)
 }
 
 export type HostSpendStatus = {

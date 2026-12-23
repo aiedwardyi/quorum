@@ -6,7 +6,13 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }))
 
 import { NextRequest } from "next/server"
 import { POST as consensusPOST } from "@/app/api/consensus/route"
-import { SYSTEM_MESSAGES, getApiMessages, providerFailureCopy } from "@/hooks/useDebateEngine"
+import {
+  SYSTEM_MESSAGES,
+  consensusFailureMessage,
+  getApiMessages,
+  providerFailureCopy,
+} from "@/hooks/useDebateEngine"
+import { answersByVerdict } from "@/lib/verdict-answers"
 import { countParticipatingModels, isFailedPanelistRow } from "@/lib/vote-split"
 
 const row = (sender: Message["sender"], content: string): Message => ({
@@ -49,8 +55,8 @@ describe("answers that use a notice's words", () => {
   })
 
   describe("in the verdict", () => {
-    const fetchMock = vi.fn(
-      async (_url: string, _init?: RequestInit) => new Response("{}", { status: 500 })
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
+      async () => new Response("{}", { status: 500 })
     )
 
     beforeEach(() => {
@@ -121,5 +127,32 @@ describe("the app's own notices", () => {
     ]) {
       expect(isFailedPanelistRow(row(provider, saved))).toBe(true)
     }
+  })
+})
+
+describe("a chat that is too long", () => {
+  const notices = {
+    en: "This chat is too long for one question. Start a new one or attach less.",
+    ko: "이 대화는 한 번에 질문하기에 너무 길어요. 새 대화를 시작하거나 첨부를 줄여 주세요.",
+  }
+
+  it.each(["en", "ko"] as const)(
+    "says so in place of the answer and the verdict (%s)",
+    async (l) => {
+      expect(providerFailureCopy("prompt_too_long", l, "gpt")).toBe(notices[l])
+      const refused = Response.json({ error: "prompt_too_long" }, { status: 413 })
+      expect(await consensusFailureMessage(refused, l)).toBe(notices[l])
+    }
+  )
+
+  it.each(["en", "ko"] as const)("the saved notice is never an answer (%s)", (l) => {
+    const notice = row("gpt", notices[l])
+    const thread = [question, row("claude", "Honda."), notice]
+    expect(isFailedPanelistRow(notice)).toBe(true)
+    expect(countParticipatingModels(thread)).toBe(1)
+    expect(getApiMessages(thread)).not.toContain(notice)
+    const verdict = row("verdict", "Honda.")
+    const answers = answersByVerdict([...thread, verdict]).get(verdict.id)
+    expect(answers?.map((a) => a.provider)).toEqual(["claude"])
   })
 })

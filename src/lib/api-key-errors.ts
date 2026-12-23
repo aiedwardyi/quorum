@@ -31,6 +31,17 @@ export function getProviderConfigMessage(provider: Provider, locale: Locale = "e
     : `${PROVIDER_NAMES[provider]} couldn't start: Vertex credentials JSON is invalid or truncated. Put GOOGLE_APPLICATION_CREDENTIALS_JSON on one line, or wrap the JSON in single quotes.`
 }
 
+export function getPromptTooLongMessage(locale: Locale = "en"): string {
+  return locale === "ko"
+    ? "이 대화는 한 번에 질문하기에 너무 길어요. 새 대화를 시작하거나 첨부를 줄여 주세요."
+    : "This chat is too long for one question. Start a new one or attach less."
+}
+
+export function isPromptTooLongNotice(content: string): boolean {
+  const text = content.trim()
+  return text === getPromptTooLongMessage("en") || text === getPromptTooLongMessage("ko")
+}
+
 const FAILED_ANSWER_NOTICES = new Set<string>([
   CANCELLED_NOTICE,
   ...[...PROVIDERS].flatMap((provider) => [
@@ -45,7 +56,7 @@ const FAILED_ANSWER_NOTICES = new Set<string>([
 /** True only for a whole notice; an answer that merely quotes one is still an answer.
  *  Saved chats keep the text but not the failed mark, so rewording a notice needs the old text kept here. */
 export function isFailedAnswerNotice(content: string): boolean {
-  return FAILED_ANSWER_NOTICES.has(content.trim())
+  return FAILED_ANSWER_NOTICES.has(content.trim()) || isPromptTooLongNotice(content)
 }
 
 export type Blocked402 = {

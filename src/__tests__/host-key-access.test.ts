@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { Message } from "@/types"
+import type { Message, Provider } from "@/types"
 
 const authMock = vi.hoisted(() => vi.fn())
 const savedKeyMock = vi.hoisted(() => vi.fn())
@@ -47,6 +47,10 @@ vi.mock("@/lib/user-api-keys", () => ({ getUserProviderApiKey: savedKeyMock }))
 import { NextRequest } from "next/server"
 import { POST as chatPOST } from "@/app/api/chat/route"
 import { POST as consensusPOST } from "@/app/api/consensus/route"
+import { estimateTokens } from "@/lib/host-cost"
+import { estimateHostCallCents } from "@/lib/host-spend"
+import { ratesFor } from "@/lib/model-prices"
+import { resolveUserProviderApiKey } from "@/lib/server-provider-keys"
 import { seoulDay } from "@/lib/seoul-day"
 
 const messages: Message[] = [
@@ -102,36 +106,36 @@ const onHostKey = [
 ]
 const signIn = () => authMock.mockResolvedValue({ user: { id: "user-1" } })
 
+beforeEach(() => {
+  vi.stubEnv("REQUIRE_USER_API_KEYS", "true")
+  vi.stubEnv("NEXT_PUBLIC_AUTH_ENABLED", "true")
+  vi.stubEnv("ACCESS_CODES", "test-code")
+  vi.stubEnv("HOST_KEY_DAILY_BUDGET_USD", "25")
+  vi.stubEnv("DATABASE_URL", "postgresql://test/db")
+  vi.stubEnv("GEMINI_API_KEY", "host-key")
+  vi.stubEnv("VERTEX_PROJECT_ID", "test")
+  vi.stubGlobal("fetch", fetchMock)
+  vi.spyOn(console, "log").mockImplementation(() => {})
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  fetchMock.mockClear()
+  authMock.mockReset().mockResolvedValue(null)
+  savedKeyMock.mockReset().mockResolvedValue(undefined)
+  db.user = {
+    id: "user-1",
+    freeDebatesRemaining: 1,
+    freeDebateExpiresAt: null,
+    freeDebateCallsRemaining: 0,
+  }
+  db.spend = { day: seoulDay(), centsUsed: 0 }
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
 describe("who runs on the host's Gemini key", () => {
-  beforeEach(() => {
-    vi.stubEnv("REQUIRE_USER_API_KEYS", "true")
-    vi.stubEnv("NEXT_PUBLIC_AUTH_ENABLED", "true")
-    vi.stubEnv("ACCESS_CODES", "test-code")
-    vi.stubEnv("HOST_KEY_DAILY_BUDGET_USD", "25")
-    vi.stubEnv("DATABASE_URL", "postgresql://test/db")
-    vi.stubEnv("GEMINI_API_KEY", "host-key")
-    vi.stubEnv("VERTEX_PROJECT_ID", "test")
-    vi.stubGlobal("fetch", fetchMock)
-    vi.spyOn(console, "log").mockImplementation(() => {})
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    fetchMock.mockClear()
-    authMock.mockReset().mockResolvedValue(null)
-    savedKeyMock.mockReset().mockResolvedValue(undefined)
-    db.user = {
-      id: "user-1",
-      freeDebatesRemaining: 1,
-      freeDebateExpiresAt: null,
-      freeDebateCallsRemaining: 0,
-    }
-    db.spend = { day: seoulDay(), centsUsed: 0 }
-  })
-
-  afterEach(() => {
-    vi.unstubAllEnvs()
-    vi.unstubAllGlobals()
-    vi.restoreAllMocks()
-  })
-
   it("a signed-in visitor gets one free question on it, counted toward the daily limit", async () => {
     signIn()
     expect(await ask()).toEqual(["ok", "ok"])
@@ -187,5 +191,173 @@ describe("who runs on the host's Gemini key", () => {
     ])
     expect(db.user.freeDebatesRemaining).toBe(1)
     expect(db.spend.centsUsed).toBe(0)
+  })
+})
+
+describe("long chats on the host's keys", () => {
+  type Sent = { model: string; tokens: number }
+  let sent: Sent[]
+
+  /** Every prompt string in a provider request, whatever its shape. */
+  const promptText = (value: unknown): string => {
+    if (Array.isArray(value)) return value.map(promptText).join("")
+    if (!value || typeof value !== "object") return ""
+    return Object.entries(value)
+      .map(([key, v]) =>
+        typeof v === "string"
+          ? ["text", "content", "system"].includes(key)
+            ? v
+            : ""
+          : promptText(v)
+      )
+      .join("")
+  }
+
+  beforeEach(() => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "host-key")
+    vi.stubEnv("OPENAI_API_KEY", "host-key")
+    vi.stubEnv("PERPLEXITY_API_KEY", "host-key")
+    vi.stubEnv("VERTEX_PROJECT_ID", "")
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    sent = []
+    vi.stubGlobal("fetch", async (url: string | URL, init: RequestInit) => {
+      const body = JSON.parse(String(init.body))
+      const { host, pathname } = new URL(url)
+      const model = body.model ?? pathname.split("/").pop()?.split(":")[0]
+      sent.push({ model, tokens: estimateTokens(promptText(body)) })
+      return pathname.includes("streamGenerateContent")
+        ? fetchMock(String(url))
+        : new Response(JSON.stringify({ error: { message: host } }), { status: 400 })
+    })
+  })
+
+  const post = (path: string, body: object) =>
+    new NextRequest(`http://localhost${path}`, {
+      method: "POST",
+      body: JSON.stringify({ accessCode: "test-code", ...body }),
+    })
+  const chat = async (content: string, body: object = {}) => {
+    const thread = [{ ...messages[0], content }]
+    const res = await chatPOST(post("/api/chat", { messages: thread, provider: "gemini", ...body }))
+    const text = await res.text()
+    return { status: res.status, body: text.startsWith("{") ? JSON.parse(text) : text }
+  }
+  const verdictFor = async (thread: Message[], body: object = {}) => {
+    const res = await consensusPOST(post("/api/consensus", { messages: thread, ...body }))
+    return { status: res.status, body: await res.json() }
+  }
+  /** Today's fixed cents plus list price for every input token past 20,000. */
+  const expected = (provider: Provider, thinkHard: boolean, { model, tokens }: Sent) => {
+    const rates = ratesFor(model, seoulDay(), tokens)!
+    const extra = Math.max(0, tokens - 20_000) * Math.max(rates.input, rates.cacheWrite ?? 0)
+    return estimateHostCallCents(provider, 1, thinkHard) + Math.ceil(extra / 10_000)
+  }
+
+  const providers: Provider[] = ["gemini", "claude", "gpt", "perplexity"]
+  const seats = providers.flatMap((p) => [[p, false] as const, [p, true] as const])
+
+  it.each(seats)("%s (think hard: %s) reserves for the text it sends", async (provider, hard) => {
+    await chat("가".repeat(150_000), { provider, thinkHard: hard })
+    expect(sent[0].tokens).toBeGreaterThan(150_000)
+    expect(db.spend.centsUsed).toBe(expected(provider, hard, sent[0]))
+    expect(db.spend.centsUsed).toBeGreaterThan(estimateHostCallCents(provider, 1, hard))
+  })
+
+  it.each(seats)("%s (think hard: %s) keeps its price up to 20,000", async (provider, hard) => {
+    const reserve = async (tokens: number) => {
+      db.spend.centsUsed = 0
+      const options = { thinkHard: hard }
+      await resolveUserProviderApiKey(provider, "test", undefined, "test-code", options, tokens)
+      return db.spend.centsUsed
+    }
+    const fixed = {
+      gemini: [3, 6],
+      claude: [10, 15],
+      gpt: [8, 8],
+      perplexity: [6, 8],
+    }[provider][Number(hard)]
+    expect(await reserve(20_000)).toBe(fixed)
+    expect(await reserve(20_001)).toBe(fixed + 1)
+  })
+
+  it("a verdict reserves again, at its own price, for each provider it falls to", async () => {
+    const thread = messages.map((m) =>
+      m.sender === "claude" ? { ...m, content: "가".repeat(99_000) } : m
+    )
+    expect((await verdictFor(thread)).status).toBe(500)
+    expect(sent.map((s) => s.model)).toEqual([
+      "gemini-helium",
+      "claude-haiku-5-5",
+      "gpt-6-luna",
+      "sonar-pro",
+    ])
+    const total = providers.reduce((sum, p, i) => sum + expected(p, false, sent[i]), 0)
+    expect(db.spend.centsUsed).toBe(total)
+  })
+
+  it("a refund gives back all that was reserved", async () => {
+    signIn()
+    db.spend.centsUsed = 100
+    db.user.freeDebatesRemaining = 0
+    const long = "가".repeat(150_000)
+    expect((await chat(long, { accessCode: undefined })).status).toBe(402)
+    expect(sent).toEqual([])
+    expect(db.spend.centsUsed).toBe(100)
+  })
+
+  describe("past 200,000 tokens", () => {
+    const tooLong = { status: 413, body: { error: "prompt_too_long" } }
+    const huge = "가".repeat(200_000)
+    const nothingUsed = () => {
+      expect(sent).toEqual([])
+      expect(db.spend.centsUsed).toBe(0)
+      expect(db.user.freeDebatesRemaining).toBe(1)
+    }
+
+    it("the line is 200,000 itself", async () => {
+      const at = (tokens: number) =>
+        resolveUserProviderApiKey("gpt", "test", undefined, "test-code", {}, tokens)
+      expect((await at(200_000)).blockedResponse).toBeUndefined()
+      expect((await at(200_001)).blockedResponse?.status).toBe(413)
+    })
+
+    it.each(providers)("a %s answer is refused before anything is spent", async (provider) => {
+      expect(await chat(huge, { provider })).toEqual(tooLong)
+      signIn()
+      expect(await chat(huge, { provider, accessCode: undefined })).toEqual(tooLong)
+      nothingUsed()
+    })
+
+    it("AI answers count, for the next answer and for the verdict", async () => {
+      const thread = messages.map((m) => (m.sender === "claude" ? { ...m, content: huge } : m))
+      const res = await chatPOST(post("/api/chat", { messages: thread, provider: "gemini" }))
+      expect(res.status).toBe(413)
+      expect(await verdictFor(thread)).toEqual(tooLong)
+      signIn()
+      expect(await verdictFor(thread, { accessCode: undefined })).toEqual(tooLong)
+      nothingUsed()
+    })
+
+    it("earlier verdicts count too", async () => {
+      const earlier: Message = { ...messages[1], id: "v1", sender: "verdict", content: huge }
+      expect(await verdictFor([...messages, earlier])).toEqual(tooLong)
+      nothingUsed()
+    })
+
+    it("a visitor's own key has no limit and is not counted", async () => {
+      expect((await chat(huge, { userApiKey: "own-key" })).status).toBe(200)
+      const thread = messages.map((m) => (m.sender === "claude" ? { ...m, content: huge } : m))
+      const own = { accessCode: undefined, userApiKeys: { gemini: "own-key" } }
+      expect((await verdictFor(thread, own)).status).toBe(500)
+      expect(sent.map((s) => s.model)).toEqual(["gemini-3.8-flash", "gemini-3.8-flash"])
+      expect(db.spend.centsUsed).toBe(0)
+    })
+
+    it("a verdict still runs on the visitor's own key when the host's is refused", async () => {
+      const thread = messages.map((m) => (m.sender === "claude" ? { ...m, content: huge } : m))
+      await verdictFor(thread, { userApiKeys: { claude: "own-key" } })
+      expect(sent.map((s) => s.model)).toEqual(["claude-haiku-5-5"])
+      expect(db.spend.centsUsed).toBe(0)
+    })
   })
 })

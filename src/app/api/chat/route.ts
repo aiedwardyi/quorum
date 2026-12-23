@@ -6,9 +6,15 @@ import { isPredominantlyKorean } from "@/lib/detect-language"
 import { getUrlCapabilityInstruction } from "@/lib/url-access"
 import { redactSecrets } from "@/lib/redact-secrets"
 import { resolveUserProviderApiKey } from "@/lib/server-provider-keys"
-import { capCostWrite, logHostUsage, type ModelUsage } from "@/lib/host-cost"
+import { capCostWrite, estimateTokens, logHostUsage, type ModelUsage } from "@/lib/host-cost"
 import { THINK_HARD_EXTRA_TOKENS, withThinkHardDeadlines } from "@/lib/think-hard"
-import { capImages, withTextOnlyRetry } from "@/lib/image-parts"
+import {
+  THREAD_LEAD,
+  THREAD_TAIL,
+  capImages,
+  threadParts,
+  withTextOnlyRetry,
+} from "@/lib/image-parts"
 import type { Message, Provider, Locale, ResponseLength } from "@/types"
 
 const VALID_PROVIDERS: Provider[] = ["gemini", "perplexity", "claude", "gpt"]
@@ -324,12 +330,16 @@ export async function POST(request: Request) {
       getMaxTokens(validatedResponseLength) + (thinkHard ? THINK_HARD_EXTRA_TOKENS : 0)
     const requestApiKey = typeof body.userApiKey === "string" ? body.userApiKey : undefined
     const requestAccessCode = typeof body.accessCode === "string" ? body.accessCode : undefined
+    const threadText = threadParts(inputMessages, THREAD_LEAD, THREAD_TAIL)
+      .map((part) => ("text" in part ? part.text : ""))
+      .join("")
     const { userApiKey, blockedResponse } = await resolveUserProviderApiKey(
       provider,
       `chat/${provider}`,
       requestApiKey,
       requestAccessCode,
-      { thinkHard }
+      { thinkHard },
+      estimateTokens(systemPrompt + threadText)
     )
     if (blockedResponse) return blockedResponse
     // Hard server-side clamp behind the prompt instruction; Gemini especially overruns.

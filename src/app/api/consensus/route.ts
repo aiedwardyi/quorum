@@ -34,7 +34,8 @@ import {
 import { clampVoteSplit, countParticipatingModels, isFailedPanelistRow } from "@/lib/vote-split"
 import { THINK_HARD_VERDICT_MS } from "@/lib/think-hard"
 import { hasRealVertexProject } from "@/lib/vertex-config"
-import { logHostUsage, type UsageSink } from "@/lib/host-cost"
+import { estimateTokens, logHostUsage, type UsageSink } from "@/lib/host-cost"
+import { hostModel } from "@/lib/host-credentials"
 
 /** Forces structurally valid JSON with our exact field names - flash was seen
  *  emitting markdown lists and renaming fields under prose instructions alone.
@@ -283,14 +284,21 @@ export async function POST(req: NextRequest) {
         async (signal) => {
           // Host-key path: reserve budget, then burn free-call budget when applicable.
           if (!candidate.apiKey) {
-            const { estimateHostCallCents, releaseHostSpend, tryReserveHostSpend } =
-              await import("@/lib/host-spend")
+            const {
+              MAX_HOST_PROMPT_TOKENS,
+              estimateHostCallCents,
+              releaseHostSpend,
+              tryReserveHostSpend,
+            } = await import("@/lib/host-spend")
+            const tokens = estimateTokens(verdictPrompt + userPrompt)
+            if (tokens > MAX_HOST_PROMPT_TOKENS) throw new Error("prompt_too_long")
             const { authEnabled, requireUserKeys } = await import("@/lib/deploy-config")
             const { isValidAccessCode } = await import("@/lib/server-provider-keys")
             const cents = estimateHostCallCents(
               candidate.provider,
               1,
-              thinkHard && candidate.provider === "gemini"
+              thinkHard && candidate.provider === "gemini",
+              { model: hostModel(candidate.provider), tokens }
             )
             const reserved = await tryReserveHostSpend(cents)
             if (!reserved.ok) throw new Error("host_budget_exceeded")
@@ -500,6 +508,9 @@ export async function POST(req: NextRequest) {
 
     const elapsed = Date.now() - startTime
     const lastMsg = lastError instanceof Error ? lastError.message : String(lastError ?? "")
+    if (lastMsg === "prompt_too_long") {
+      return NextResponse.json({ error: "prompt_too_long" }, { status: 413 })
+    }
     if (lastMsg.includes("host_budget_exceeded")) {
       return NextResponse.json(
         {
