@@ -31,7 +31,12 @@ import {
   resolveConsensusCandidates,
   type ConsensusCandidate,
 } from "@/lib/consensus-resolve"
-import { clampVoteSplit, countParticipatingModels, isFailedPanelistRow } from "@/lib/vote-split"
+import {
+  canAskForVerdict,
+  clampVoteSplit,
+  countParticipatingModels,
+  isFailedPanelistRow,
+} from "@/lib/vote-split"
 import { THINK_HARD_VERDICT_MS } from "@/lib/think-hard"
 import { hasRealVertexProject } from "@/lib/vertex-config"
 import { estimateTokens, logHostUsage, type UsageSink } from "@/lib/host-cost"
@@ -221,9 +226,9 @@ export async function POST(req: NextRequest) {
     const previousVerdicts = messages.filter((m) => m.sender === "verdict").map((m) => m.content)
 
     const aiMessages = discussionMessages.filter((m) => m.sender !== "user")
-    if (aiMessages.length < 2) {
+    if (!canAskForVerdict(discussionMessages)) {
       return NextResponse.json(
-        { error: "Need at least 2 AI messages to generate verdict" },
+        { error: "Need at least 2 AI messages, one of them to the newest question" },
         { status: 400 }
       )
     }

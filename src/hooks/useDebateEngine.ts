@@ -28,7 +28,8 @@ import {
 import { getClientKey, getAccessCode, isFirstRunKeyless } from "@/lib/client-api-keys"
 import { authEnabled } from "@/lib/deploy-config"
 import {
-  countParticipatingModels,
+  canAskForVerdict,
+  getAIMessageCount,
   isFailedPanelistRow,
   providersWithReplies,
 } from "@/lib/vote-split"
@@ -40,7 +41,7 @@ import {
 import { sanitizeSources, searchQueryFor } from "@/lib/web-sources"
 import { capImages, stripImages } from "@/lib/image-parts"
 
-export { isFailedPanelistRow, providersWithReplies }
+export { canAskForVerdict, getAIMessageCount, isFailedPanelistRow, providersWithReplies }
 
 /* ---- Constants ---- */
 
@@ -283,21 +284,6 @@ export async function consensusFailureMessage(res: Response, locale: Locale): Pr
   if (res.status === 504 || res.status === 408) return SYSTEM_MESSAGES.analysisTimeout(locale)
   if (res.status === 429) return SYSTEM_MESSAGES.analysisRateLimited(locale)
   return SYSTEM_MESSAGES.analysisFailed(locale)
-}
-
-export function getAIMessageCount(messages: Message[]): number {
-  return messages.filter(
-    (m) =>
-      m.sender !== "user" &&
-      m.sender !== "system" &&
-      m.sender !== "verdict" &&
-      !isFailedPanelistRow(m)
-  ).length
-}
-
-/** Two answers in the chat, and at least one of them to the newest question. */
-export function canAskForVerdict(messages: Message[]): boolean {
-  return getAIMessageCount(messages) >= 2 && countParticipatingModels(messages) > 0
 }
 
 /** First wave is parallel and blind. Extra rounds are argument passes that see prior takes. */

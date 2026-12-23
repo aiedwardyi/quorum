@@ -344,6 +344,22 @@ describe("long chats on the host's keys", () => {
       nothingUsed()
     })
 
+    it.each([
+      [
+        "refused as too long",
+        "This chat is too long for one question. Start a new one or attach less.",
+      ],
+      ["unanswered", "GPT couldn't reply this round."],
+    ])("a newest question that was %s gets no verdict, whoever asks", async (_why, notice) => {
+      const asked: Message = { ...messages[0], id: "u2", content: "And for ten seats?" }
+      const thread = [...messages, asked, { ...messages[1], id: "c2", content: notice }]
+      expect((await verdictFor(thread)).status).toBe(400)
+      signIn()
+      expect((await verdictFor(thread, { accessCode: undefined })).status).toBe(400)
+      expect((await verdictFor([...messages, asked])).status).toBe(400)
+      nothingUsed()
+    })
+
     it("a visitor's own key has no limit and is not counted", async () => {
       expect((await chat(huge, { userApiKey: "own-key" })).status).toBe(200)
       const thread = messages.map((m) => (m.sender === "claude" ? { ...m, content: huge } : m))

@@ -35,6 +35,21 @@ export function countParticipatingModels(messages: Message[]): number {
   return senders.size
 }
 
+export function getAIMessageCount(messages: Message[]): number {
+  return messages.filter(
+    (m) =>
+      m.sender !== "user" &&
+      m.sender !== "system" &&
+      m.sender !== "verdict" &&
+      !isFailedPanelistRow(m)
+  ).length
+}
+
+/** Two answers in the chat, and at least one of them to the newest question. */
+export function canAskForVerdict(messages: Message[]): boolean {
+  return getAIMessageCount(messages) >= 2 && countParticipatingModels(messages) > 0
+}
+
 /** Keep panel order, drop anyone who empty-failed this user turn. */
 export function providersWithReplies(messages: Message[], panel: Provider[]): Provider[] {
   const replied = new Set(
