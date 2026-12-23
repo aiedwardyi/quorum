@@ -25,7 +25,7 @@ const { react, cells } = vi.hoisted(() => {
 vi.mock("react", () => react)
 vi.mock("@/lib/drain-registry", () => ({ waitForDrain: async () => {} }))
 
-import { useDebateEngine } from "@/hooks/useDebateEngine"
+import { SYSTEM_MESSAGES, useDebateEngine } from "@/hooks/useDebateEngine"
 
 const PANEL: Provider[] = ["perplexity", "claude", "gpt", "gemini"]
 const TOO_LONG = "This chat is too long for one question. Start a new one or attach less."
@@ -48,6 +48,8 @@ let duringVerdict: () => void
 /** Runs once a verdict's headers are in and its body is still coming. */
 let duringDownload: () => void
 let found: unknown[]
+/** The web search is done once this is. */
+let searching: Promise<void>
 let thinkHard: boolean
 
 function Page() {
@@ -87,10 +89,12 @@ beforeEach(() => {
   duringVerdict = () => {}
   duringDownload = () => {}
   found = [{ title: "A", url: "https://a.com/", snippet: "a" }]
+  searching = Promise.resolve()
   thinkHard = false
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body)) as Body
     if (url === "/api/search") {
+      await searching
       return Response.json({ sources: found })
     }
     if (url === "/api/consensus") {
@@ -261,6 +265,23 @@ describe("Stop", () => {
     expect(verdicts).toHaveLength(3)
     expect(state.messages).toEqual([])
     expect(state.verdict).toBeNull()
+  })
+
+  it("then a new chat before the web sources are in pays for no verdict", async () => {
+    thinkHard = true
+    let searched = () => {}
+    searching = new Promise((resolve) => (searched = resolve))
+    const asked = ask("Blue or red?")
+    await vi.waitFor(() => {
+      const { messages } = render().state
+      expect(messages.map((m) => m.content)).toContain(SYSTEM_MESSAGES.analyzing("en"))
+    })
+    render().handleStop()
+    render().handleReset()
+    searched()
+    const { state } = await asked
+    expect(verdicts.map((v) => v.thinkHard ?? false)).toEqual([false, false])
+    expect(state.messages).toEqual([])
   })
 
   it("during the answers still asks for one on what is there", async () => {

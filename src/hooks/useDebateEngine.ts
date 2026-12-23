@@ -1078,6 +1078,8 @@ export function useDebateEngine(config: {
                 // Think hard writes its own; in normal mode these answers were already asked about.
                 let final = thinkHardRef.current ? undefined : await earlier
                 if (!final || final.result.status >= 500) {
+                  // A chat that was left while waiting has nobody to read another.
+                  if (sessionIdRef.current !== thisSession) return
                   final = await fetchConsensusWithFallback(
                     getConsensusMessages(ready),
                     locale,
