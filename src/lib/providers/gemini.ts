@@ -1,7 +1,7 @@
 /** Google Gemini streaming provider via Vertex AI and Google AI key fallback. */
 import { VertexAI, HarmCategory, HarmBlockThreshold } from "@google-cloud/vertexai"
 import type { Message } from "@/types"
-import { getVertexConfig } from "@/lib/vertex-config"
+import { getVertexConfig, hasRealVertexProject } from "@/lib/vertex-config"
 import { redactSecrets } from "@/lib/redact-secrets"
 import { loadGoogleApplicationCredentialsJson } from "@/lib/google-credentials"
 import {
@@ -459,6 +459,26 @@ export async function* streamGemini(
   }
 
   const hostKey = getConfiguredGeminiApiKey()
+  const heliumStream = (apiKey: string, sink?: UsageSink) =>
+    streamGeminiWithApiKey(
+      GEMINI_HOST_KEY_MODEL,
+      systemPrompt,
+      messages,
+      signal,
+      {
+        // Helium always thinks, so a normal call needs the room think hard already has.
+        maxOutputTokens: thinkHard ? maxTokens : maxTokens + THINK_HARD_EXTRA_TOKENS,
+        ...GEMINI_HOST_KEY_THINKING,
+      },
+      apiKey,
+      sink
+    )
+  // The backup runs on Vertex, so a key-only install has none.
+  if (hostKey && !hasRealVertexProject()) {
+    yield* heliumStream(hostKey, onUsage)
+    return
+  }
+
   const primaryModel = hostKey ? GEMINI_HOST_KEY_MODEL : GEMINI_MODEL
   if (geminiPrimaryCooling(primaryModel)) {
     yield* runGeminiStream(
@@ -482,19 +502,7 @@ export async function* streamGemini(
     onUsage?.(u)
   }
   const primary = hostKey
-    ? streamGeminiWithApiKey(
-        primaryModel,
-        systemPrompt,
-        messages,
-        signal,
-        {
-          // Helium always thinks, so a normal call needs the room think hard already has.
-          maxOutputTokens: thinkHard ? maxTokens : maxTokens + THINK_HARD_EXTRA_TOKENS,
-          ...GEMINI_HOST_KEY_THINKING,
-        },
-        hostKey,
-        firstSink
-      )
+    ? heliumStream(hostKey, firstSink)
     : runGeminiStream(primaryModel, systemPrompt, messages, signal, maxTokens, thinkHard, firstSink)
   const first = await firstTextWithin(
     primary,

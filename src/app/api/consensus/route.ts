@@ -33,6 +33,7 @@ import {
 } from "@/lib/consensus-resolve"
 import { clampVoteSplit, countParticipatingModels, isFailedPanelistRow } from "@/lib/vote-split"
 import { THINK_HARD_VERDICT_MS } from "@/lib/think-hard"
+import { hasRealVertexProject } from "@/lib/vertex-config"
 import { logHostUsage, type UsageSink } from "@/lib/host-cost"
 
 /** Forces structurally valid JSON with our exact field names - flash was seen
@@ -389,6 +390,8 @@ export async function POST(req: NextRequest) {
             if (!text) throw new Error("empty response")
             return text
           }
+          // The backup runs on Vertex, so a key-only install has none.
+          if (hostKey && !hasRealVertexProject()) return hostVerdict(GEMINI_HOST_KEY_MODEL)
           return withGeminiFallback(
             hostVerdict,
             GEMINI_VERDICT_PRIMARY_MS,

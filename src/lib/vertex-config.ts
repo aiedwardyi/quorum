@@ -12,6 +12,11 @@ function getRequiredEnv(name: string): string {
   return value
 }
 
+export function hasRealVertexProject(): boolean {
+  const projectId = process.env.VERTEX_PROJECT_ID?.trim()
+  return Boolean(projectId && projectId !== PLACEHOLDER_PROJECT_ID)
+}
+
 export function getVertexConfig() {
   const projectId = getRequiredEnv("VERTEX_PROJECT_ID")
   const location = getRequiredEnv("VERTEX_LOCATION")

@@ -20,7 +20,10 @@ vi.mock("@google-cloud/vertexai", async (importOriginal) => ({
     }
   },
 }))
-vi.mock("@/lib/vertex-config", () => ({ getVertexConfig: () => ({ projectId: "test" }) }))
+vi.mock("@/lib/vertex-config", () => ({
+  getVertexConfig: () => ({ projectId: "test" }),
+  hasRealVertexProject: () => Boolean(process.env.VERTEX_PROJECT_ID),
+}))
 vi.mock("@/lib/google-credentials", () => ({
   loadGoogleApplicationCredentialsJson: () => undefined,
 }))
@@ -307,6 +310,7 @@ describe("Gemini Helium on the host key", () => {
 
   beforeEach(() => {
     vi.stubEnv("GEMINI_API_KEY", "host-key")
+    vi.stubEnv("VERTEX_PROJECT_ID", "test")
     vi.stubGlobal("fetch", fetchMock)
     fetchMock.mockReset().mockImplementation(heliumReply("Helium."))
     streamMock.mockImplementation(async () => streamOf("Fallback."))
@@ -417,8 +421,24 @@ describe("Gemini Helium on the host key", () => {
     expect(contentMock).not.toHaveBeenCalled()
   })
 
+  it("without Vertex there is no backup, so a failure never makes it skip Helium", async () => {
+    vi.stubEnv("VERTEX_PROJECT_ID", "")
+    const failOnce = async () => new Response("{}", { status: 429 })
+    fetchMock.mockImplementationOnce(failOnce)
+    await expect(drain(streamGemini("sys", messages))).rejects.toThrow("429")
+    expect(await drain(streamGemini("sys", messages))).toBe("Helium.")
+
+    claudeVerdictMock.mockResolvedValue(verdict)
+    fetchMock.mockImplementation(heliumReply(verdict)).mockImplementationOnce(failOnce)
+    expect((await consensusPOST(post({ messages }))).status).toBe(200)
+    expect(claudeVerdictMock).toHaveBeenCalledTimes(1)
+    expect((await consensusPOST(post({ messages }))).status).toBe(200)
+    expect(claudeVerdictMock).toHaveBeenCalledTimes(1)
+    expect(streamMock).not.toHaveBeenCalled()
+    expect(contentMock).not.toHaveBeenCalled()
+  })
+
   it("picture reading stays on 3.8 on Vertex, even while Helium is being skipped", async () => {
-    vi.stubEnv("VERTEX_PROJECT_ID", "test")
     fetchMock.mockImplementation(async () => new Response("{}", { status: 429 }))
     await drain(streamGemini("sys", messages))
     fetchMock.mockClear()

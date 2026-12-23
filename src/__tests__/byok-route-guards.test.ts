@@ -38,10 +38,7 @@ vi.mock("@/lib/host-spend", () => ({
   SEARCH_ESTIMATE_CENTS: 1,
   getDailyBudgetCents: () => 2500,
 }))
-vi.mock("@/lib/host-credentials", () => ({
-  hasRealVertexProject: () => false,
-  hasServerCreds: hasServerCredsMock,
-}))
+vi.mock("@/lib/host-credentials", () => ({ hasServerCreds: hasServerCredsMock }))
 const generateClaudeVerdictMock = vi.hoisted(() => vi.fn())
 const generateGptVerdictMock = vi.hoisted(() => vi.fn())
 const generatePerplexityVerdictMock = vi.hoisted(() => vi.fn())
@@ -74,6 +71,7 @@ vi.mock("@/lib/providers/gemini", () => ({
 }))
 vi.mock("@/lib/vertex-config", () => ({
   getVertexConfig: () => ({ projectId: "project", location: "us-central1" }),
+  hasRealVertexProject: () => false,
 }))
 vi.mock("@google-cloud/vertexai", () => ({
   VertexAI: vi.fn(() => ({

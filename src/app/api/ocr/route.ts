@@ -11,9 +11,9 @@ import {
   withGeminiFallback,
 } from "@/lib/providers/gemini"
 import { logHostUsage, type UsageSink } from "@/lib/host-cost"
-import { hasRealVertexProject } from "@/lib/host-credentials"
 import { resolveUserProviderApiKey } from "@/lib/server-provider-keys"
 import { redactSecrets } from "@/lib/redact-secrets"
+import { hasRealVertexProject } from "@/lib/vertex-config"
 
 /**
  * Strip LLM OCR repetition loops where the model gets stuck on a token/phrase
