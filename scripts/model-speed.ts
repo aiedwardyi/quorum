@@ -4,7 +4,7 @@ import Anthropic from "@anthropic-ai/sdk"
 import OpenAI from "openai"
 import { VertexAI } from "@google-cloud/vertexai"
 import { buildUserContent } from "../src/lib/providers/claude"
-import { geminiAnswerText } from "../src/lib/providers/gemini"
+import { GEMINI_HOST_KEY_MODEL, geminiAnswerText } from "../src/lib/providers/gemini"
 import { loadGoogleApplicationCredentialsJson } from "../src/lib/google-credentials"
 import { redactSecrets } from "../src/lib/redact-secrets"
 import { THINK_HARD_EXTRA_TOKENS } from "../src/lib/think-hard"
@@ -219,7 +219,7 @@ const GEMINI_MAIN: GeminiRow[] = [
 ]
 const GEMINI_THINK: GeminiRow[] = [
   ["gemini-3.8-flash level LOW (current)", "gemini-3.8-flash", { thinkingLevel: "LOW" }],
-  ["gemini-helium level MEDIUM", "gemini-helium", { thinkingLevel: "MEDIUM" }],
+  ["gemini-helium level LOW", "gemini-helium", { thinkingLevel: "LOW" }],
 ]
 const GEMINI_BACKUP: GeminiRow[] = [
   ["gemini-2.5-flash budget 0 (old backup)", "gemini-2.5-flash", { thinkingBudget: 0 }],
@@ -231,7 +231,18 @@ const geminiSlot = (rows: GeminiRow[], verdict = false, extra: Record<string, un
   name: "Gemini",
   candidates: rows.map(([label, model, thinkingConfig]) => ({
     label,
-    run: gemini(model, { ...extra, thinkingConfig }, verdict),
+    run: gemini(
+      model,
+      {
+        // Helium always thinks, so the app gives its normal answers the think hard room.
+        ...(model === GEMINI_HOST_KEY_MODEL && !verdict
+          ? { maxOutputTokens: THINK_HARD_MAX_TOKENS }
+          : {}),
+        ...extra,
+        thinkingConfig,
+      },
+      verdict
+    ),
   })),
 })
 

@@ -39,6 +39,7 @@ vi.mock("@/lib/host-spend", () => ({
   getDailyBudgetCents: () => 2500,
 }))
 vi.mock("@/lib/host-credentials", () => ({
+  hasRealVertexProject: () => false,
   hasServerCreds: hasServerCredsMock,
 }))
 const generateClaudeVerdictMock = vi.hoisted(() => vi.fn())
@@ -59,6 +60,8 @@ vi.mock("@/lib/providers/perplexity", () => ({
 }))
 vi.mock("@/lib/providers/gemini", () => ({
   GEMINI_MODEL: "gemini-3.8-flash",
+  GEMINI_HOST_KEY_MODEL: "gemini-helium",
+  GEMINI_HOST_KEY_THINKING: { thinkingConfig: { thinkingLevel: "LOW" } },
   GEMINI_NO_THINKING: { thinkingConfig: { thinkingBudget: 0 } },
   createVertexAI: vi.fn(() => ({
     getGenerativeModel: vi.fn(() => ({ generateContent: vi.fn() })),
@@ -67,6 +70,7 @@ vi.mock("@/lib/providers/gemini", () => ({
   generateGeminiVerdictWithApiKey: generateGeminiVerdictWithApiKeyMock,
   generateGoogleAiContentWithApiKey: generateGoogleAiContentWithApiKeyMock,
   streamGemini: vi.fn(),
+  withGeminiFallback: vi.fn((run, _ms, _label, _signal, primaryModel) => run(primaryModel)),
 }))
 vi.mock("@/lib/vertex-config", () => ({
   getVertexConfig: () => ({ projectId: "project", location: "us-central1" }),
@@ -379,7 +383,7 @@ describe("BYOK-required route guards", () => {
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toMatchObject(validVerdict)
     expect(generateGeminiVerdictWithApiKeyMock).toHaveBeenCalledWith(
-      expect.objectContaining({ apiKey: "server-gemini-key" })
+      expect.objectContaining({ apiKey: "server-gemini-key", modelName: "gemini-helium" })
     )
   })
 

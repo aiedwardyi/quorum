@@ -187,6 +187,9 @@ describe("think hard model routing", () => {
       await drain(streamPerplexity("sys", messages, undefined, 2048, "k", thinkHard))
       await drain(streamGemini("sys", messages, undefined, 2048, "k", thinkHard))
     }
+    vi.stubEnv("GEMINI_API_KEY", "host-key")
+    await drain(streamGemini("sys", messages))
+    vi.unstubAllEnvs()
     const verdict = { apiKey: "k", systemPrompt: "sys", userPrompt: "user" }
     await generateClaudeVerdict(verdict)
     await generateGptVerdict(verdict)
@@ -203,7 +206,8 @@ describe("think hard model routing", () => {
     )
     warn.mockRestore()
 
-    expect(sent).toHaveLength(13)
+    expect(sent).toContain("gemini-helium")
+    expect(sent).toHaveLength(14)
     expect(sent.filter((model) => !Object.hasOwn(MODEL_PRICES, model))).toEqual([])
   })
 

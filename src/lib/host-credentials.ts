@@ -4,7 +4,7 @@ import { getConfiguredGeminiApiKey } from "@/lib/providers/gemini"
 
 const PLACEHOLDER_PROJECT_ID = "your_google_cloud_project_id"
 
-function hasRealVertexProject(): boolean {
+export function hasRealVertexProject(): boolean {
   const projectId = process.env.VERTEX_PROJECT_ID?.trim()
   return Boolean(projectId && projectId !== PLACEHOLDER_PROJECT_ID)
 }
