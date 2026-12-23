@@ -39,7 +39,8 @@ import {
   withFastFallback,
 } from "@/lib/think-hard"
 import { sanitizeSources, searchQueryFor } from "@/lib/web-sources"
-import { capImages, stripImages } from "@/lib/image-parts"
+import { estimateTokens } from "@/lib/estimate-tokens"
+import { THREAD_LEAD, THREAD_TAIL, capImages, stripImages, threadParts } from "@/lib/image-parts"
 
 export { canAskForVerdict, getAIMessageCount, isFailedPanelistRow, providersWithReplies }
 
@@ -226,7 +227,11 @@ export function fetchConsensusWithFallback(
 }
 
 /** Think hard web search for the verdict; any failure is an empty list, never an error. */
-export async function fetchSources(query: string, isAnonymous: boolean): Promise<WebSource[]> {
+export async function fetchSources(
+  query: string,
+  isAnonymous: boolean,
+  chatTokens: number
+): Promise<WebSource[]> {
   try {
     const userApiKey = isAnonymous ? getClientKey("perplexity") : ""
     const accessCode = getAccessCode()
@@ -235,6 +240,7 @@ export async function fetchSources(query: string, isAnonymous: boolean): Promise
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         query,
+        chatTokens,
         ...(userApiKey ? { userApiKey } : {}),
         ...(accessCode ? { accessCode } : {}),
       }),
@@ -252,11 +258,15 @@ export function startVerdictSearch(
   text: string,
   thinkHard: boolean,
   panelSize: number,
-  isAnonymous: boolean
+  isAnonymous: boolean,
+  messages: Message[]
 ): Promise<WebSource[]> | null {
   const query = searchQueryFor(text)
   if (!thinkHard || panelSize < 2 || !query) return null
-  return fetchSources(query, isAnonymous)
+  const chatText = threadParts(getApiMessages(messages), THREAD_LEAD, THREAD_TAIL)
+    .map((part) => ("text" in part ? part.text : ""))
+    .join("")
+  return fetchSources(query, isAnonymous, estimateTokens(chatText))
 }
 
 /** Resolves to the sources, or [] if they are not in within graceMs. */
@@ -1002,7 +1012,8 @@ export function useDebateEngine(config: {
             text,
             thinkHardRef.current,
             orderedModels.length,
-            isAnonymousRef.current
+            isAnonymousRef.current,
+            allMessages
           )
           let msgs = allMessages
           // Read from ref to avoid stale closure when auto-sending on mount

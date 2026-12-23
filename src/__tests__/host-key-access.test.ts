@@ -47,6 +47,8 @@ vi.mock("@/lib/user-api-keys", () => ({ getUserProviderApiKey: savedKeyMock }))
 import { NextRequest } from "next/server"
 import { POST as chatPOST } from "@/app/api/chat/route"
 import { POST as consensusPOST } from "@/app/api/consensus/route"
+import { POST as searchPOST } from "@/app/api/search/route"
+import { startVerdictSearch } from "@/hooks/useDebateEngine"
 import { estimateTokens } from "@/lib/host-cost"
 import { estimateHostCallCents } from "@/lib/host-spend"
 import { ratesFor } from "@/lib/model-prices"
@@ -358,6 +360,59 @@ describe("long chats on the host's keys", () => {
       expect((await verdictFor(thread, { accessCode: undefined })).status).toBe(400)
       expect((await verdictFor([...messages, asked])).status).toBe(400)
       nothingUsed()
+    })
+
+    describe("the think hard web search", () => {
+      /** The page's own search request for a new question, answered by the real route. */
+      const search = (thread: Message[]) => {
+        const provider = fetch
+        vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+          url === "/api/search"
+            ? searchPOST(new NextRequest(`http://localhost${url}`, init as { body: string }))
+            : provider(url, init)
+        )
+        const asked: Message = { ...messages[0], id: "u2", content: "What about this year?" }
+        return startVerdictSearch(asked.content, true, 4, false, [...thread, asked])
+      }
+      const long = [{ ...messages[0], content: huge }]
+
+      beforeEach(signIn)
+
+      it("is refused before anything is spent", async () => {
+        expect(await search(long)).toEqual([])
+        nothingUsed()
+      })
+
+      it("runs for a chat that fits, at the same price", async () => {
+        await search(messages)
+        expect(sent).toHaveLength(1)
+        expect(db.spend.centsUsed).toBe(1)
+      })
+
+      it("runs on the visitor's own key", async () => {
+        savedKeyMock.mockResolvedValue("own-key")
+        await search(long)
+        expect(sent).toHaveLength(1)
+        expect(db.spend.centsUsed).toBe(0)
+      })
+
+      it.each(["short", "medium", "long"])(
+        "is refused whenever the answers are, at the very line (%s)",
+        async (responseLength) => {
+          for (const locale of ["en", "ko"]) {
+            for (const provider of providers) {
+              sent = []
+              const body = { provider, locale, responseLength }
+              await chat("가", body)
+              const edge = [{ ...messages[0], content: "가".repeat(200_002 - sent[0].tokens) }]
+              expect((await chat(edge[0].content, body)).status).toBe(413)
+              sent = []
+              await search(edge)
+              expect(sent).toEqual([])
+            }
+          }
+        }
+      )
     })
 
     it("a visitor's own key has no limit and is not counted", async () => {

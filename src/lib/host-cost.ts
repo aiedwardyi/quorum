@@ -1,9 +1,12 @@
 /** Real host-key cost per Seoul day and provider: reported usage x list price. BYOK is never logged. */
 import type { Provider } from "@/types"
+import { asciiCount, estimateTokens } from "@/lib/estimate-tokens"
 import { prisma } from "@/lib/prisma"
 import { hasDatabase } from "@/lib/host-spend"
 import { SEARCH_REQUEST_USD, ratesFor, requestFeeUsd } from "@/lib/model-prices"
 import { seoulDay } from "@/lib/seoul-day"
+
+export { estimateTokens }
 
 export type CostProvider = Provider | "search"
 
@@ -22,18 +25,6 @@ export type ModelUsage = {
 export type UsageSink = (usage: ModelUsage) => void
 
 export type ExactUsage = Partial<Omit<ModelUsage, "model">>
-
-function asciiCount(text: string): number {
-  let ascii = 0
-  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) < 128) ascii++
-  return ascii
-}
-
-/** ASCII chars / 4 plus 1 per non-ASCII char, so Korean isn't undercounted 4x. */
-export function estimateTokens(text: string): number {
-  const ascii = asciiCount(text)
-  return Math.ceil(ascii / 4) + (text.length - ascii)
-}
 
 /** One streamed call's usage: exact provider numbers as they arrive, text estimates for the rest. */
 export function streamUsage(model: string, prompt: string, onUsage?: UsageSink) {
