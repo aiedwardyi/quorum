@@ -459,12 +459,13 @@ export async function* streamGemini(
   }
 
   const hostKey = getConfiguredGeminiApiKey()
+  const stall = new AbortController()
   const heliumStream = (apiKey: string, sink?: UsageSink) =>
     streamGeminiWithApiKey(
       GEMINI_HOST_KEY_MODEL,
       systemPrompt,
       messages,
-      signal,
+      signal ? AbortSignal.any([signal, stall.signal]) : stall.signal,
       {
         // Helium always thinks, so a normal call needs the room think hard already has.
         maxOutputTokens: thinkHard ? maxTokens : maxTokens + THINK_HARD_EXTRA_TOKENS,
@@ -518,6 +519,7 @@ export async function* streamGemini(
     }
   }
   primaryLive = false
+  stall.abort()
   if (signal?.aborted) return
   noteGeminiPrimaryFailure(primaryModel)
 

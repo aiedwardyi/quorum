@@ -353,6 +353,16 @@ describe("Gemini Helium on the host key", () => {
     await vi.advanceTimersByTimeAsync(GEMINI_FIRST_TEXT_MS)
     expect(await pending).toBe("Fallback.")
     expect(streamMock.mock.calls.map((c) => c[0])).toEqual(["gemini-3.5-flash-lite"])
+    expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true)
+  })
+
+  it("a cancelled question still cancels Helium, and a healthy reply is left alone", async () => {
+    const caller = new AbortController()
+    expect(await drain(streamGemini("sys", messages, caller.signal))).toBe("Helium.")
+    const { signal } = fetchMock.mock.calls[0][1]
+    expect(signal.aborted).toBe(false)
+    caller.abort()
+    expect(signal.aborted).toBe(true)
   })
 
   it("skips Helium for 2 minutes after a failure, then tries it again", async () => {

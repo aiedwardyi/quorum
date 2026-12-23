@@ -87,7 +87,12 @@ async function ask(accessCode?: string) {
     await consensusPOST(post("/api/consensus", {})),
   ]
   return Promise.all(
-    replies.map(async (r) => (r.ok ? (await r.text()) && "ok" : (await r.json()).error))
+    replies.map(async (r) => {
+      if (!r.ok) return (await r.json()).error
+      // The chat route sends a provider failure as an error event inside a 200.
+      const text = await r.text()
+      return text.includes("Choose A.") && !text.includes('"error"') ? "ok" : text
+    })
   )
 }
 
@@ -163,6 +168,13 @@ describe("who runs on the host's Gemini key", () => {
     expect(await ask("wrong-code")).toEqual(["no_key", "no_key"])
     expect(fetchMock).not.toHaveBeenCalled()
     expect(db.spend.centsUsed).toBe(0)
+  })
+
+  it("a failed answer does not count as one", async () => {
+    signIn()
+    savedKeyMock.mockResolvedValue("own-key")
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 500 }))
+    expect(await ask()).toEqual([expect.stringContaining("500"), "ok"])
   })
 
   it("a visitor's saved key pays for itself", async () => {

@@ -158,9 +158,9 @@ function gpt(model: string, extra: Record<string, unknown>, verdict = false): Ca
 
 function gemini(model: string, extra: Record<string, unknown>, verdict = false): Candidate["run"] {
   return async (name, signal) => {
-    const credentials = loadGoogleApplicationCredentialsJson()
     // A short-lived token (gcloud auth print-access-token) works without a credentials file.
     const token = process.env.VERTEX_ACCESS_TOKEN
+    const credentials = token ? undefined : loadGoogleApplicationCredentialsJson()
     const authClient = { getAccessToken: async () => ({ token }) } as never
     const vertex = new VertexAI({
       project: process.env.VERTEX_PROJECT_ID!,
@@ -222,8 +222,8 @@ const GEMINI_THINK: GeminiRow[] = [
   ["gemini-helium level LOW", "gemini-helium", { thinkingLevel: "LOW" }],
 ]
 const GEMINI_BACKUP: GeminiRow[] = [
-  ["gemini-2.5-flash budget 0 (old backup)", "gemini-2.5-flash", { thinkingBudget: 0 }],
   ["gemini-3.5-flash-lite budget 0", "gemini-3.5-flash-lite", { thinkingBudget: 0 }],
+  ["gemini-2.5-flash budget 0 (old backup)", "gemini-2.5-flash", { thinkingBudget: 0 }],
   ["gemini-3.5-flash budget 0", "gemini-3.5-flash", { thinkingBudget: 0 }],
 ]
 
@@ -254,31 +254,30 @@ const SLOTS: Record<string, { name: string; candidates: Candidate[] }> = {
   claude: {
     name: "Claude",
     candidates: [
-      { label: "claude-opus-5-5 effort low (old)", run: claude("claude-opus-5-5", OPUS_THINKING) },
       { label: "claude-opus-5-6 effort low", run: claude("claude-opus-5-6", OPUS_THINKING) },
+      { label: "claude-opus-5-5 effort low (old)", run: claude("claude-opus-5-5", OPUS_THINKING) },
     ],
   },
   gpt: {
     name: "GPT",
     candidates: [
-      { label: "gpt-4o (old)", run: gpt("gpt-4o", { max_tokens: MAX_TOKENS }) },
       {
         label: "gpt-6-luna reasoning none",
         run: gpt("gpt-6-luna", { max_completion_tokens: MAX_TOKENS, reasoning_effort: "none" }),
       },
+      { label: "gpt-4o (old)", run: gpt("gpt-4o", { max_tokens: MAX_TOKENS }) },
     ],
   },
   "gpt-think": {
     name: "GPT",
     candidates: [
-      { label: "gpt-6.1-sol effort low (old)", run: gpt("gpt-6.1-sol", SOL_LIMITS) },
       { label: "gpt-6.2-sol effort low", run: gpt("gpt-6.2-sol", SOL_LIMITS) },
+      { label: "gpt-6.1-sol effort low (old)", run: gpt("gpt-6.1-sol", SOL_LIMITS) },
     ],
   },
   "gpt-verdict": {
     name: "GPT",
     candidates: [
-      { label: "gpt-4o (old)", run: gpt("gpt-4o", { max_tokens: VERDICT_MAX_TOKENS }, true) },
       {
         label: "gpt-6-luna reasoning none",
         run: gpt(
@@ -287,6 +286,7 @@ const SLOTS: Record<string, { name: string; candidates: Candidate[] }> = {
           true
         ),
       },
+      { label: "gpt-4o (old)", run: gpt("gpt-4o", { max_tokens: VERDICT_MAX_TOKENS }, true) },
     ],
   },
   gemini: geminiSlot(GEMINI_MAIN),
