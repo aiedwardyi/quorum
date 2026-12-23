@@ -407,6 +407,7 @@ describe("Gemini Helium on the host key", () => {
     await vi.advanceTimersByTimeAsync(12_000)
     expect((await pending).status).toBe(200)
     expect(contentMock.mock.calls.map((c) => c[0])).toEqual(["gemini-3.5-flash-lite"])
+    expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true)
   })
 
   it("a visitor's own key keeps 3.8 with thinking off and never reaches the backup", async () => {

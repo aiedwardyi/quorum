@@ -346,14 +346,19 @@ export async function POST(req: NextRequest) {
           }
 
           // Gemini: the user's own key on 3.8, else the host key on Helium, else Vertex ADC.
-          const verdictWithKey = (apiKey: string, modelName: string, thinking = {}) =>
+          const verdictWithKey = (
+            apiKey: string,
+            modelName: string,
+            thinking = {},
+            stall?: AbortSignal
+          ) =>
             generateGeminiVerdictWithApiKey({
               apiKey,
               modelName,
               systemPrompt: verdictPrompt,
               userPrompt,
               generationConfig: { ...verdictGenerationConfig, ...thinking },
-              signal,
+              signal: stall ? AbortSignal.any([signal, stall]) : signal,
               onUsage,
             })
           if (candidate.apiKey) return verdictWithKey(candidate.apiKey, verdictModelName)
@@ -361,9 +366,9 @@ export async function POST(req: NextRequest) {
           if (signal.aborted) throw new Error("Verdict generation timed out")
 
           const hostKey = getConfiguredGeminiApiKey()
-          const hostVerdict = async (modelName: string) => {
+          const hostVerdict = async (modelName: string, stall?: AbortSignal) => {
             if (hostKey && modelName === GEMINI_HOST_KEY_MODEL) {
-              const text = await verdictWithKey(hostKey, modelName, GEMINI_HOST_KEY_THINKING)
+              const text = await verdictWithKey(hostKey, modelName, GEMINI_HOST_KEY_THINKING, stall)
               if (!text) throw new Error("empty response")
               return text
             }

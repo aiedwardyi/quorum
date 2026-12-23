@@ -63,17 +63,18 @@ export function noteGeminiPrimaryFailure(primaryModel = GEMINI_MODEL): void {
 
 /** One-shot call on the main model, redone on 3.5 Flash-Lite if it fails or misses `primaryMs`. */
 export async function withGeminiFallback<T>(
-  run: (modelName: string) => Promise<T>,
+  run: (modelName: string, stall?: AbortSignal) => Promise<T>,
   primaryMs: number,
   label: string,
   signal?: AbortSignal,
   primaryModel = GEMINI_MODEL
 ): Promise<T> {
   if (geminiPrimaryCooling(primaryModel)) return run(GEMINI_FALLBACK_MODEL)
+  const stall = new AbortController()
   let timerId: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
-      run(primaryModel),
+      run(primaryModel, stall.signal),
       new Promise<never>((_, reject) => {
         timerId = setTimeout(
           () => reject(new Error(`${primaryModel} ${label} timed out`)),
@@ -82,6 +83,7 @@ export async function withGeminiFallback<T>(
       }),
     ])
   } catch (err) {
+    stall.abort()
     if (signal?.aborted) throw err
     noteGeminiPrimaryFailure(primaryModel)
     const msg = redactSecrets(err instanceof Error ? err.message : String(err))
