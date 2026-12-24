@@ -4,7 +4,6 @@ import { useState, useRef, useEffect, useLayoutEffect, type ComponentProps } fro
 import { Copy, Check, File, FileText, ImageIcon } from "lucide-react"
 import { Message, MessageImage, Provider, Locale, ResponseLength } from "@/types"
 import { cn } from "@/lib/utils"
-import dynamic from "next/dynamic"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { useSmoothStream } from "@/hooks/useSmoothStream"
@@ -14,12 +13,8 @@ import { THINK_HARD_COPY } from "@/lib/think-hard"
 import { IMAGE_EXTENSIONS } from "@/lib/file-parser"
 import { splitAttachments, type MessageAttachment } from "@/lib/message-attachments"
 import type { VerdictAnswer } from "@/lib/verdict-answers"
+import SummaryCard from "@/components/SummaryCard"
 import VerdictSkeleton from "@/components/VerdictSkeleton"
-const SummaryCard = dynamic(() => import("@/components/SummaryCard"), {
-  loading: () => (
-    <div className="h-48 w-full max-w-3xl mx-auto mt-8 mb-12 bg-muted rounded-[28px] animate-pulse" />
-  ),
-})
 
 const mdComponents = {
   table: ({ children, ...props }: ComponentProps<"table">) => (

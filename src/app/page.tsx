@@ -616,17 +616,18 @@ function ChatPageContent() {
         )}
       </main>
 
-      <button
-        onClick={() =>
-          mainRef.current?.scrollTo({ top: mainRef.current.scrollHeight, behavior: "smooth" })
-        }
-        className={`absolute left-1/2 -translate-x-1/2 bottom-20 sm:bottom-24 w-8 h-8 rounded-full bg-zinc-500/20 dark:bg-zinc-400/15 backdrop-blur-sm text-zinc-500 dark:text-zinc-400 flex items-center justify-center hover:bg-zinc-500/30 dark:hover:bg-zinc-400/25 transition-all duration-200 z-30 ${showScrollDown ? "opacity-100 translate-y-0" : "opacity-0 translate-y-2 pointer-events-none"}`}
-      >
-        <ChevronDown className="w-4 h-4" />
-      </button>
-
       {/* Bottom bar: consensus rail + input */}
-      <div className="w-full shrink-0 bg-background pt-2 z-10">
+      <div className="relative w-full shrink-0 bg-background pt-2 z-10">
+        {/* Sits above the bar at any height, so a tap in the message box never lands on it. */}
+        <button
+          onClick={() =>
+            mainRef.current?.scrollTo({ top: mainRef.current.scrollHeight, behavior: "smooth" })
+          }
+          className={`absolute left-1/2 -translate-x-1/2 bottom-full mb-2 w-8 h-8 rounded-full bg-zinc-500/20 dark:bg-zinc-400/15 backdrop-blur-sm text-zinc-500 dark:text-zinc-400 flex items-center justify-center hover:bg-zinc-500/30 dark:hover:bg-zinc-400/25 transition-all duration-200 ${showScrollDown ? "opacity-100 translate-y-0" : "opacity-0 translate-y-2 pointer-events-none"}`}
+        >
+          <ChevronDown className="w-4 h-4" />
+        </button>
+
         {(state.isDebating || state.typingModels.length > 0 || state.verdict !== null) && (
           <ConsensusMeter
             score={state.verdict?.confidence ?? null}

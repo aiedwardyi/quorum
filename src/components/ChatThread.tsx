@@ -6,6 +6,7 @@ import ChatBubble from "@/components/ChatBubble"
 import WelcomeHero from "@/components/WelcomeHero"
 import { SYSTEM_MESSAGES } from "@/hooks/useDebateEngine"
 import { answersByVerdict } from "@/lib/verdict-answers"
+import { holdAtTop } from "@/lib/verdict-scroll"
 
 export default function ChatThread({
   messages,
@@ -31,6 +32,10 @@ export default function ChatThread({
   // When true, the ResizeObserver follow-scroll yields to the verdict
   // scroll logic so it doesn't chase the SummaryCard to the bottom.
   const verdictScrollActiveRef = useRef(false)
+  // A verdict card taller than the screen stays at the top while the page changes
+  // height (answers fold, a phone is turned), until the reader scrolls.
+  // Safari would slide past it.
+  const heldVerdictRef = useRef<HTMLElement | null>(null)
 
   const hasMessages = messages.length > 0 || (typingModels && typingModels.length > 0)
 
@@ -84,6 +89,13 @@ export default function ChatThread({
     let prevContentH = content.offsetHeight
     const ro = new ResizeObserver(() => {
       const currContentH = content.offsetHeight
+      if (heldVerdictRef.current) {
+        // The card itself grows the thread as it lands; the smooth scroll is on its way to it.
+        const landing = currContentH > prevContentH && verdictScrollActiveRef.current
+        prevContentH = currContentH
+        if (!landing) holdAtTop(main, heldVerdictRef.current)
+        return
+      }
       if (currContentH <= prevContentH) {
         prevContentH = currContentH
         return
@@ -111,8 +123,14 @@ export default function ChatThread({
       }
     })
     ro.observe(content)
+    const release = () => {
+      heldVerdictRef.current = null
+    }
+    const readerMoves = ["wheel", "touchmove", "pointerdown", "keydown"]
+    readerMoves.forEach((e) => window.addEventListener(e, release, { passive: true }))
     return () => {
       ro.disconnect()
+      readerMoves.forEach((e) => window.removeEventListener(e, release))
       main.style.scrollBehavior = prevScrollBehavior
     }
   }, [hasMessages])
@@ -127,51 +145,24 @@ export default function ChatThread({
     // On mobile the card is taller than the viewport, so scroll to the
     // TOP (block: "start"). On desktop the card fits, so scroll to
     // show the whole card (block: "end" keeps the bottom visible and
-    // the top in view). SummaryCard is dynamically imported, so we
-    // poll until it renders past the skeleton height and suppress the
-    // ResizeObserver meanwhile.
-    let timerId: ReturnType<typeof setTimeout> | null = null
-    let cancelled = false
-    if (verdictJustAdded && lastMsg) {
-      verdictScrollActiveRef.current = true
-      const main = bottomRef.current?.closest("main")
-      const msgId = lastMsg.id
-      let attempts = 0
-      const SKELETON_H = 200
-      const MAX_ATTEMPTS = 40 // ~2s at 50ms intervals
+    // the top in view). The ResizeObserver yields meanwhile.
+    const main = bottomRef.current?.closest("main")
+    const verdictEl = verdictJustAdded
+      ? main?.querySelector<HTMLElement>(`[data-message-id="${lastMsg.id}"]`)
+      : null
+    if (main && verdictEl) {
       const SCROLL_SETTLE_MS = 800
-      const poll = () => {
-        if (cancelled) return
-        const verdictEl = main?.querySelector(`[data-message-id="${msgId}"]`) as HTMLElement | null
-        if (verdictEl && verdictEl.offsetHeight > SKELETON_H) {
-          const viewportH = main?.clientHeight ?? window.innerHeight
-          const cardFits = verdictEl.offsetHeight <= viewportH - 40
-          verdictEl.scrollIntoView({
-            behavior: "smooth",
-            block: cardFits ? "end" : "start",
-          })
-          timerId = setTimeout(() => {
-            verdictScrollActiveRef.current = false
-          }, SCROLL_SETTLE_MS)
-          return
-        }
-        attempts++
-        if (attempts < MAX_ATTEMPTS) {
-          timerId = setTimeout(poll, 50)
-        } else {
-          if (verdictEl) {
-            verdictEl.scrollIntoView({ behavior: "smooth", block: "start" })
-          }
-          timerId = setTimeout(() => {
-            verdictScrollActiveRef.current = false
-          }, SCROLL_SETTLE_MS)
-        }
-      }
-      poll()
-      return () => {
-        cancelled = true
-        if (timerId) clearTimeout(timerId)
+      const cardFits = verdictEl.offsetHeight <= main.clientHeight - 40
+      verdictScrollActiveRef.current = true
+      heldVerdictRef.current = cardFits ? null : verdictEl
+      verdictEl.scrollIntoView({ behavior: "smooth", block: cardFits ? "end" : "start" })
+      const timerId = setTimeout(() => {
         verdictScrollActiveRef.current = false
+      }, SCROLL_SETTLE_MS)
+      return () => {
+        clearTimeout(timerId)
+        verdictScrollActiveRef.current = false
+        heldVerdictRef.current = null
       }
     }
 
