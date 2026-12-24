@@ -75,14 +75,49 @@ describe("think hard model routing", () => {
     expect(params.max_tokens).toBe(2048)
   })
 
-  it("on: Claude runs Opus 5.6 with light adaptive thinking", async () => {
-    await drain(streamClaude("sys", messages, undefined, 10240, "k", true))
+  it.each([
+    ["the host's key", undefined],
+    ["a visitor's own key", "k"],
+  ])("on: Claude runs Opus 5.6 at low effort on %s", async (_name, key) => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "host-key")
+    await drain(streamClaude("sys", messages, undefined, 10240, key, true))
+    vi.unstubAllEnvs()
     const params = anthropicCreateMock.mock.calls[0][0]
     expect(params.model).toBe("claude-opus-5-6")
     expect(params.thinking).toEqual({ type: "adaptive" })
     expect(params.output_config).toEqual({ effort: "low" })
     expect(claudeModelParams(true).model).toBe("claude-opus-5-6")
   })
+
+  it.each([
+    [false, "claude-haiku-5-5", { type: "disabled" }, "low", 4096],
+    [true, "claude-opus-5-6", { type: "adaptive" }, "high", 4096 + 8192],
+  ])(
+    "the Claude verdict (think hard %s) runs %s",
+    async (thinkHard, model, thinking, effort, max) => {
+      const content = [
+        { type: "thinking", thinking: "" },
+        { type: "text", text: "{}" },
+      ]
+      anthropicCreateMock.mockResolvedValue({ content, usage: {} })
+      let used = ""
+      const text = await generateClaudeVerdict({
+        systemPrompt: "sys",
+        userPrompt: "user",
+        apiKey: "k",
+        thinkHard,
+        onUsage: (u) => (used = u.model),
+      })
+      expect(text).toBe("{}")
+      expect(anthropicCreateMock.mock.calls[0][0]).toMatchObject({
+        model,
+        thinking,
+        output_config: { effort },
+        max_tokens: max,
+      })
+      expect(used).toBe(model)
+    }
+  )
 
   it("on: Claude yields answer text only, never thinking deltas", async () => {
     anthropicCreateMock.mockResolvedValue(
@@ -114,8 +149,13 @@ describe("think hard model routing", () => {
     expect(params.response_format).toEqual({ type: "json_object" })
   })
 
-  it("on: GPT runs gpt-6.2-sol at its lowest reasoning effort", async () => {
-    await drain(streamGPT("sys", messages, undefined, 10240, "k", true))
+  it.each([
+    ["the host's key", undefined],
+    ["a visitor's own key", "k"],
+  ])("on: GPT runs gpt-6.2-sol at its lowest effort on %s", async (_name, key) => {
+    vi.stubEnv("OPENAI_API_KEY", "host-key")
+    await drain(streamGPT("sys", messages, undefined, 10240, key, true))
+    vi.unstubAllEnvs()
     const params = openaiCreateMock.mock.calls[0][0]
     expect(params.model).toBe("gpt-6.2-sol")
     expect(params.reasoning_effort).toBe("low")
@@ -189,6 +229,7 @@ describe("think hard model routing", () => {
     }
     vi.stubEnv("GEMINI_API_KEY", "host-key")
     await drain(streamGemini("sys", messages))
+    await drain(streamGemini("sys", messages, undefined, 2048, undefined, true))
     vi.unstubAllEnvs()
     const verdict = { apiKey: "k", systemPrompt: "sys", userPrompt: "user" }
     await generateClaudeVerdict(verdict)
@@ -207,7 +248,8 @@ describe("think hard model routing", () => {
     warn.mockRestore()
 
     expect(sent).toContain("gemini-helium")
-    expect(sent).toHaveLength(14)
+    expect(sent).toContain("gemini-4-neon")
+    expect(sent).toHaveLength(15)
     expect(sent.filter((model) => !Object.hasOwn(MODEL_PRICES, model))).toEqual([])
   })
 

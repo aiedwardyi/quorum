@@ -123,6 +123,8 @@ const VERDICT_DEADLINE_MS = 27_000
 // A stalled Helium or 3.8 verdict is redone on 3.5 Flash-Lite; both together leave the rest for the next provider.
 const GEMINI_VERDICT_PRIMARY_MS = 12_000
 const GEMINI_VERDICT_BUDGET_MS = 20_000
+// Opus at high measured under 10s; the rest of the think hard limit is for Helium.
+const OPUS_VERDICT_BUDGET_MS = 15_000
 
 function stripFileContent(content: string): string {
   const fileMarker = "--- File:"
@@ -180,6 +182,8 @@ function withTimeout<T>(
   timeoutMs: number,
   label: string
 ): Promise<T> {
+  // Even starting a host-key call reserves its cost.
+  if (timeoutMs <= 0) return Promise.reject(new Error(`${label} timed out`))
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
@@ -254,12 +258,18 @@ export async function POST(req: NextRequest) {
     const requestAccessCode = typeof body.accessCode === "string" ? body.accessCode : undefined
     const bodyKeys = parseBodyKeys(body as Record<string, unknown>)
     const order = buildConsensusProviderOrder(body.preferredProviders)
-    const { candidates, lookupFailed } = await resolveConsensusCandidates(
+    const { candidates: resolved, lookupFailed } = await resolveConsensusCandidates(
       order,
       bodyKeys,
       requestAccessCode,
       "verdict"
     )
+    // Opus writes a think hard verdict on the host's keys; a visitor's own key keeps the order above.
+    const opus =
+      thinkHard && !resolved.some((c) => c.apiKey)
+        ? resolved.find((c) => c.provider === "claude")
+        : undefined
+    const candidates = opus ? [opus, ...resolved.filter((c) => c !== opus)] : resolved
 
     if (lookupFailed && candidates.length === 0) {
       return NextResponse.json({ error: "key_lookup_failed" }, { status: 500 })
@@ -300,12 +310,12 @@ export async function POST(req: NextRequest) {
             if (tokens > MAX_HOST_PROMPT_TOKENS) throw new Error("prompt_too_long")
             const { authEnabled, requireUserKeys } = await import("@/lib/deploy-config")
             const { isValidAccessCode } = await import("@/lib/server-provider-keys")
-            const cents = estimateHostCallCents(
-              candidate.provider,
-              1,
-              thinkHard && candidate.provider === "gemini",
-              { model: hostModel(candidate.provider), tokens }
-            )
+            // Light thinking makes a Gemini verdict cost up to twice a normal one.
+            const units = thinkHard && candidate.provider === "gemini" ? 2 : 1
+            const cents = estimateHostCallCents(candidate.provider, units, candidate === opus, {
+              model: hostModel(candidate.provider, candidate === opus),
+              tokens,
+            })
             const reserved = await tryReserveHostSpend(cents)
             if (!reserved.ok) throw new Error("host_budget_exceeded")
             if (requireUserKeys() && !isValidAccessCode(requestAccessCode) && authEnabled()) {
@@ -336,6 +346,7 @@ export async function POST(req: NextRequest) {
               apiKey: candidate.apiKey,
               systemPrompt: verdictPrompt,
               userPrompt,
+              thinkHard: candidate === opus,
               signal,
               onUsage,
             })
@@ -429,10 +440,15 @@ export async function POST(req: NextRequest) {
     for (const [index, candidate] of candidates.entries()) {
       const source = candidate.apiKey ? "user-key" : "server"
       const hasNext = index < candidates.length - 1
+      // After Opus, Helium gets all the time that is left.
+      const budget =
+        candidate === opus
+          ? OPUS_VERDICT_BUDGET_MS
+          : opus || candidate.provider !== "gemini"
+            ? Infinity
+            : GEMINI_VERDICT_BUDGET_MS
       const callTimeout = () =>
-        candidate.provider === "gemini" && hasNext
-          ? Math.min(timeoutFor(), GEMINI_VERDICT_BUDGET_MS - (Date.now() - startTime))
-          : timeoutFor()
+        hasNext ? Math.min(timeoutFor(), budget - (Date.now() - startTime)) : timeoutFor()
       console.log(
         `[verdict] Trying provider=${candidate.provider} tier=${verdictTier} thinkHard=${thinkHard} source=${source} for ${aiMessages.length} AI messages, locale=${locale}, effective=${effectiveLocale}, responseLength=${responseLength}, previousVerdicts=${previousVerdicts.length}`
       )

@@ -71,6 +71,13 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
     source: GOOGLE,
     checked: "2026-12-23",
   },
+  "gemini-4-neon": {
+    input: 3,
+    output: 15,
+    cacheRead: 0.15,
+    source: GOOGLE,
+    checked: "2026-12-24",
+  },
   "gemini-3.5-flash-lite": {
     input: 0.3,
     output: 2.5,

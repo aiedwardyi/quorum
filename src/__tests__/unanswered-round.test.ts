@@ -1,4 +1,4 @@
-/** A round nobody answers ends the debate on the verdict already written. */
+/** How many verdicts a debate asks for, and which one it ends on. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Message, Provider } from "@/types"
 
@@ -25,18 +25,31 @@ const { react, cells } = vi.hoisted(() => {
 vi.mock("react", () => react)
 vi.mock("@/lib/drain-registry", () => ({ waitForDrain: async () => {} }))
 
-import { useDebateEngine } from "@/hooks/useDebateEngine"
+import { SYSTEM_MESSAGES, useDebateEngine } from "@/hooks/useDebateEngine"
 
 const PANEL: Provider[] = ["perplexity", "claude", "gpt", "gemini"]
 const TOO_LONG = "This chat is too long for one question. Start a new one or attach less."
 
-type Body = { messages: Message[]; provider: Provider; phase: string; sources?: unknown[] }
+type Body = {
+  messages: Message[]
+  provider: Provider
+  phase: string
+  sources?: unknown[]
+  thinkHard?: boolean
+}
 let chats: Body[]
 let verdicts: Body[]
 /** Whether a seat answers, by its request number (four a round). */
 let answers: (body: Body, round: number) => boolean
 /** Status of each verdict request in order; 200 past the end. */
 let verdictStatus: number[]
+/** Runs while a verdict is being written. */
+let duringVerdict: () => void
+/** Runs once a verdict's headers are in and its body is still coming. */
+let duringDownload: () => void
+let found: unknown[]
+/** The web search is done once this is. */
+let searching: Promise<void>
 let thinkHard: boolean
 
 function Page() {
@@ -73,25 +86,42 @@ beforeEach(() => {
   verdicts = []
   answers = () => true
   verdictStatus = []
+  duringVerdict = () => {}
+  duringDownload = () => {}
+  found = [{ title: "A", url: "https://a.com/", snippet: "a" }]
+  searching = Promise.resolve()
   thinkHard = false
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body)) as Body
     if (url === "/api/search") {
-      return Response.json({ sources: [{ title: "A", url: "https://a.com/", snippet: "a" }] })
+      await searching
+      return Response.json({ sources: found })
     }
     if (url === "/api/consensus") {
-      verdicts.push(body)
-      const status = verdictStatus[verdicts.length - 1] ?? 200
+      const nth = verdicts.push(body)
+      duringVerdict()
+      const status = verdictStatus[nth - 1] ?? 200
       if (status === 402) return Response.json({ error: "host_budget_exceeded" }, { status })
       if (status !== 200) return Response.json({ error: "failed" }, { status })
-      return Response.json({
-        recommendedAnswer: `Verdict ${verdicts.length}.`,
+      const verdict = JSON.stringify({
+        recommendedAnswer: `Verdict ${nth}.`,
         voteSplit: "4/4 unanimous",
         confidence: 80,
         reasons: ["Cheaper"],
         minorityView: "Red.",
         oppositeCase: "Ten seats.",
       })
+      const download = new ReadableStream(
+        {
+          pull: (body) => {
+            duringDownload()
+            body.enqueue(new TextEncoder().encode(verdict))
+            body.close()
+          },
+        },
+        { highWaterMark: 0 }
+      )
+      return new Response(download)
     }
     const round = Math.floor(chats.push(body) / PANEL.length - 0.01) + 1
     if (!answers(body, round)) {
@@ -155,6 +185,13 @@ describe("a later round nobody answers", () => {
       expect(cards).toEqual(["Verdict 2."])
     })
 
+    it("and without them, since the one it has was a fast check", async () => {
+      found = []
+      const { cards } = await ask("Blue or red?")
+      expect(verdicts.map((v) => v.thinkHard ?? false)).toEqual([false, true])
+      expect(cards).toEqual(["Verdict 2."])
+    })
+
     it.each([402, 413])("keeps the first verdict when that one gets %i", async (status) => {
       verdictStatus = [200, status, status, status, status]
       const { notes, cards } = await ask("Blue or red?")
@@ -194,4 +231,67 @@ it("three answered rounds still get a verdict each", async () => {
   expect(verdicts.map((v) => v.messages.length)).toEqual([5, 9, 13])
   expect(notes).toEqual(["Round 2", "Round 3"])
   expect(cards).toEqual(["Verdict 3."])
+})
+
+it("in think hard the checks between rounds stay fast, and only the last verdict thinks", async () => {
+  thinkHard = true
+  const { cards } = await ask("Blue or red?")
+  expect(chats.every((c) => c.thinkHard)).toBe(true)
+  expect(verdicts.map((v) => v.thinkHard ?? false)).toEqual([false, false, true])
+  expect(cards).toEqual(["Verdict 3."])
+})
+
+describe("Stop", () => {
+  it("while the last verdict is written keeps that one and asks for no other", async () => {
+    duringVerdict = () => {
+      if (verdicts.length !== 3) return
+      render().handleStop()
+      expect(render().state.isDebating).toBe(false)
+    }
+    const { state, notes, cards } = await ask("Blue or red?")
+    expect(verdicts).toHaveLength(3)
+    expect(cards).toEqual(["Verdict 3."])
+    expect(notes).toEqual(["Round 2", "Round 3"])
+    expect(state.showSummary).toBe(true)
+  })
+
+  it("then a new chat while the verdict downloads leaves that chat empty", async () => {
+    duringDownload = () => {
+      if (verdicts.length !== 3) return
+      render().handleStop()
+      render().handleReset()
+    }
+    const { state } = await ask("Blue or red?")
+    expect(verdicts).toHaveLength(3)
+    expect(state.messages).toEqual([])
+    expect(state.verdict).toBeNull()
+  })
+
+  it("then a new chat before the web sources are in pays for no verdict", async () => {
+    thinkHard = true
+    let searched = () => {}
+    searching = new Promise((resolve) => (searched = resolve))
+    const asked = ask("Blue or red?")
+    await vi.waitFor(() => {
+      const { messages } = render().state
+      expect(messages.map((m) => m.content)).toContain(SYSTEM_MESSAGES.analyzing("en"))
+    })
+    render().handleStop()
+    render().handleReset()
+    searched()
+    const { state } = await asked
+    expect(verdicts.map((v) => v.thinkHard ?? false)).toEqual([false, false])
+    expect(state.messages).toEqual([])
+  })
+
+  it("during the answers still asks for one on what is there", async () => {
+    answers = (_body, round) => {
+      if (round === 2) render().handleStop()
+      return true
+    }
+    const { state, cards } = await ask("Blue or red?")
+    expect(verdicts.map((v) => v.messages.length)).toEqual([5, 5])
+    expect(cards).toEqual(["Verdict 2."])
+    expect(state.isDebating).toBe(false)
+  })
 })

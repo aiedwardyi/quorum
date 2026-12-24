@@ -385,23 +385,15 @@ export async function POST(request: Request) {
         }
 
         try {
-          const providerStream = withTextOnlyRetry(
-            (sent) =>
-              streamFn(
-                systemPrompt,
-                sent,
-                providerSignal,
-                maxTokens,
-                userApiKey,
-                thinkHard,
-                (u) => {
-                  usage = u
-                }
-              ),
-            inputMessages,
-            `chat/${provider}`,
-            providerSignal
-          )
+          const run = (sent: Message[]) =>
+            streamFn(systemPrompt, sent, providerSignal, maxTokens, userApiKey, thinkHard, (u) => {
+              usage = u
+            })
+          // The page's quick retry on Helium still carries the picture, so Neon never answers without it.
+          const providerStream =
+            thinkHard && provider === "gemini" && !userApiKey
+              ? run(inputMessages)
+              : withTextOnlyRetry(run, inputMessages, `chat/${provider}`, providerSignal)
           for await (const chunk of thinkHard
             ? withThinkHardDeadlines(providerStream)
             : providerStream) {

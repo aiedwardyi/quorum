@@ -273,13 +273,33 @@ describe("long chats on the host's keys", () => {
       return db.spend.centsUsed
     }
     const fixed = {
-      gemini: [3, 6],
-      claude: [10, 15],
+      gemini: [3, 18],
+      claude: [10, 24],
       gpt: [8, 8],
       perplexity: [6, 8],
     }[provider][Number(hard)]
     expect(await reserve(20_000)).toBe(fixed)
     expect(await reserve(20_001)).toBe(fixed + 1)
+  })
+
+  it("a think hard verdict on Helium still reserves 6 cents", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "")
+    vi.stubEnv("OPENAI_API_KEY", "")
+    vi.stubEnv("PERPLEXITY_API_KEY", "")
+    await verdictFor(messages, { thinkHard: true })
+    expect(sent.map((s) => s.model)).toEqual(["gemini-helium"])
+    expect(db.spend.centsUsed).toBe(6)
+  })
+
+  it("a think hard verdict reserves Opus first, then each provider it falls to", async () => {
+    await verdictFor(messages, { thinkHard: true })
+    expect(sent.map((s) => s.model)).toEqual([
+      "claude-opus-5-6",
+      "gemini-helium",
+      "gpt-6-luna",
+      "sonar-pro",
+    ])
+    expect(db.spend.centsUsed).toBe(24 + 6 + 8 + 6)
   })
 
   it("a verdict reserves again, at its own price, for each provider it falls to", async () => {

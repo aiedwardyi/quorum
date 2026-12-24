@@ -39,9 +39,11 @@ export function geminiThinking(thinkHard: boolean) {
   return thinkHard ? GEMINI_LIGHT_THINKING : GEMINI_NO_THINKING
 }
 
-// The host's own GEMINI_API_KEY runs Helium, at one level for normal, verdict and think hard alike.
+// The host's own GEMINI_API_KEY runs Helium for normal answers and verdicts, Neon for think hard answers.
 export const GEMINI_HOST_KEY_MODEL = "gemini-helium"
 export const GEMINI_HOST_KEY_THINKING = { thinkingConfig: { thinkingLevel: "LOW" } }
+export const GEMINI_THINK_HARD_MODEL = "gemini-4-neon"
+export const GEMINI_THINK_HARD_THINKING = { thinkingConfig: { thinkingLevel: "HIGH" } }
 
 // 3.8 shares Google's global capacity pool and can 429 or stall for a minute; 3.5 Flash-Lite then answers.
 export const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
@@ -462,23 +464,24 @@ export async function* streamGemini(
 
   const hostKey = getConfiguredGeminiApiKey()
   const stall = new AbortController()
-  const heliumStream = (apiKey: string, sink?: UsageSink) =>
+  const hostKeyStream = (apiKey: string, sink?: UsageSink) =>
     streamGeminiWithApiKey(
-      GEMINI_HOST_KEY_MODEL,
+      thinkHard ? GEMINI_THINK_HARD_MODEL : GEMINI_HOST_KEY_MODEL,
       systemPrompt,
       messages,
       signal ? AbortSignal.any([signal, stall.signal]) : stall.signal,
       {
         // Helium always thinks, so a normal call needs the room think hard already has.
         maxOutputTokens: thinkHard ? maxTokens : maxTokens + THINK_HARD_EXTRA_TOKENS,
-        ...GEMINI_HOST_KEY_THINKING,
+        ...(thinkHard ? GEMINI_THINK_HARD_THINKING : GEMINI_HOST_KEY_THINKING),
       },
       apiKey,
       sink
     )
-  // The backup runs on Vertex, so a key-only install has none.
-  if (hostKey && !hasRealVertexProject()) {
-    yield* heliumStream(hostKey, onUsage)
+  // Neon has the route's whole think hard wait, and the page's quick retry on Helium is its backup.
+  // The other backup runs on Vertex, so a key-only install has none.
+  if (hostKey && (thinkHard || !hasRealVertexProject())) {
+    yield* hostKeyStream(hostKey, onUsage)
     return
   }
 
@@ -505,11 +508,11 @@ export async function* streamGemini(
     onUsage?.(u)
   }
   const primary = hostKey
-    ? heliumStream(hostKey, firstSink)
+    ? hostKeyStream(hostKey, firstSink)
     : runGeminiStream(primaryModel, systemPrompt, messages, signal, maxTokens, thinkHard, firstSink)
   const first = await firstTextWithin(
     primary,
-    thinkHard && !hostKey ? GEMINI_THINK_HARD_FIRST_TEXT_MS : GEMINI_FIRST_TEXT_MS,
+    thinkHard ? GEMINI_THINK_HARD_FIRST_TEXT_MS : GEMINI_FIRST_TEXT_MS,
     primaryModel
   )
   if (first !== null) {

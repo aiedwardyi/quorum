@@ -598,6 +598,8 @@ export function useDebateEngine(config: {
   const sessionIdRef = useRef(0)
   // Guards against a slow mid-debate confidence update clobbering the final verdict.
   const finalVerdictLandedRef = useRef(false)
+  // The session whose final verdict was asked for.
+  const verdictAskedRef = useRef(-1)
   const messagesRef = useRef<Message[]>([])
   const maxRoundsRef = useRef(maxRounds)
   // Read the freshest anonymous state inside async fetch closures.
@@ -906,7 +908,8 @@ export function useDebateEngine(config: {
           responseLength,
           isAnonymousRef.current,
           consensusModels,
-          thinkHardRef.current
+          // It only moves the confidence bar, so think hard leaves it to the fast writer.
+          false
         )
         verdict
           .then(async ({ result: response }) => {
@@ -1067,13 +1070,16 @@ export function useDebateEngine(config: {
               const analyzingMsg = createSystemMessage(SYSTEM_MESSAGES.analyzing(locale), locale)
               dispatch({ type: "ADD_MESSAGE", message: analyzingMsg })
               msgs = [...msgs, analyzingMsg]
+              verdictAskedRef.current = thisSession
 
               try {
                 const sources = await awaitSources(pendingSources)
                 const earlier = asked?.catch(() => undefined)
-                // Web sources make it a new request; without them these answers were already asked about.
-                let final = sources.length ? undefined : await earlier
+                // Think hard writes its own; in normal mode these answers were already asked about.
+                let final = thinkHardRef.current ? undefined : await earlier
                 if (!final || final.result.status >= 500) {
+                  // A chat that was left while waiting has nobody to read another.
+                  if (sessionIdRef.current !== thisSession) return
                   final = await fetchConsensusWithFallback(
                     getConsensusMessages(ready),
                     locale,
@@ -1088,7 +1094,7 @@ export function useDebateEngine(config: {
                 }
                 const { result: res, fellBack } = final
 
-                // Guard: if user stopped during fetch, let handleStop own the verdict
+                // Guard: a new chat was started during the fetch
                 if (stopRef.current || stoppingRef.current) {
                   logDebate("verdict:skipped-stopped", {})
                 } else if (res.status === 402) {
@@ -1116,8 +1122,10 @@ export function useDebateEngine(config: {
                     id: analyzingMsg.id,
                     content: failMsg,
                   })
-                } else if (sessionIdRef.current === thisSession) {
+                } else {
                   const result = await res.json()
+                  // A new chat can start while the answer downloads.
+                  if (sessionIdRef.current !== thisSession) return
 
                   if (!isValidVerdict(result)) {
                     logDebate("verdict:invalid", { type: typeof result })
@@ -1196,6 +1204,11 @@ export function useDebateEngine(config: {
     if (stoppingRef.current) return
 
     logDebate("debate:stop", { session: sessionIdRef.current })
+    // Every answer is in and the verdict is on its way; another would cost as much and land later.
+    if (verdictAskedRef.current === sessionIdRef.current) {
+      dispatch({ type: "SET_DEBATING", value: false })
+      return
+    }
     stoppingRef.current = true
     stopRef.current = true
     abortAll()
