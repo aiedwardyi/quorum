@@ -5,6 +5,7 @@ import { streamGPT } from "@/lib/providers/gpt"
 import { isPredominantlyKorean } from "@/lib/detect-language"
 import { getUrlCapabilityInstruction } from "@/lib/url-access"
 import { redactSecrets } from "@/lib/redact-secrets"
+import { admittedAccessCode } from "@/lib/access-code"
 import { resolveUserProviderApiKey } from "@/lib/server-provider-keys"
 import { capCostWrite, estimateTokens, logHostUsage, type ModelUsage } from "@/lib/host-cost"
 import { THINK_HARD_EXTRA_TOKENS, withThinkHardDeadlines } from "@/lib/think-hard"
@@ -329,7 +330,7 @@ export async function POST(request: Request) {
     const maxTokens =
       getMaxTokens(validatedResponseLength) + (thinkHard ? THINK_HARD_EXTRA_TOKENS : 0)
     const requestApiKey = typeof body.userApiKey === "string" ? body.userApiKey : undefined
-    const requestAccessCode = typeof body.accessCode === "string" ? body.accessCode : undefined
+    const requestAccessCode = await admittedAccessCode(request.headers, body, requestApiKey)
     const threadText = threadParts(inputMessages, THREAD_LEAD, THREAD_TAIL)
       .map((part) => ("text" in part ? part.text : ""))
       .join("")

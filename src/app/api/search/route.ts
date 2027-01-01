@@ -1,5 +1,6 @@
 /** Web search for the think hard verdict; gated like /api/chat for Perplexity. */
 import { NextRequest, NextResponse } from "next/server"
+import { admittedAccessCode } from "@/lib/access-code"
 import { SEARCH_ESTIMATE_CENTS } from "@/lib/host-spend"
 import { SEARCH_REQUEST_CENTS, capCostWrite, logHostCost } from "@/lib/host-cost"
 import { redactSecrets } from "@/lib/redact-secrets"
@@ -24,7 +25,7 @@ export async function POST(req: NextRequest) {
   }
 
   const requestApiKey = typeof body.userApiKey === "string" ? body.userApiKey : undefined
-  const requestAccessCode = typeof body.accessCode === "string" ? body.accessCode : undefined
+  const requestAccessCode = await admittedAccessCode(req.headers, body, requestApiKey)
   const chatTokens = typeof body.chatTokens === "number" ? body.chatTokens : 0
   const { userApiKey, blockedResponse } = await resolveUserProviderApiKey(
     "perplexity",

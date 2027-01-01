@@ -8,8 +8,12 @@ import { ChevronDown, Eye, EyeOff, KeyRound } from "lucide-react"
 import { Provider, Locale, USER_API_KEY_PROVIDERS } from "@/types"
 import { authEnabled } from "@/lib/deploy-config"
 import {
+  accessCodeCopy,
+  checkAccessCode,
+  getAccessCode,
   getClientKey,
   isFirstRunKeyless,
+  setAccessCode,
   setClientKey,
   shouldUseClientKeys,
 } from "@/lib/client-api-keys"
@@ -60,8 +64,12 @@ const translations = {
 
 const byokCopy = {
   en: {
-    toggle: "Use your own keys",
-    hide: "Hide keys",
+    toggle: "Use a code or your own keys",
+    hide: "Hide",
+    codeTitle: "Have a code?",
+    code: "Access code",
+    useCode: "Use code",
+    or: "or use your own keys",
     storage:
       "Keys stay in this browser's localStorage. They are sent to the server only to call that provider, and are not saved there.",
     geminiNote:
@@ -72,8 +80,12 @@ const byokCopy = {
     hideKey: "Hide key",
   },
   ko: {
-    toggle: "내 API 키 사용",
-    hide: "키 숨기기",
+    toggle: "코드 또는 내 API 키 사용",
+    hide: "숨기기",
+    codeTitle: "코드가 있나요?",
+    code: "액세스 코드",
+    useCode: "코드 사용",
+    or: "또는 내 API 키 사용",
     storage:
       "키는 이 브라우저 localStorage에 저장됩니다. 해당 모델을 호출할 때만 서버로 보내며, 서버에는 저장되지 않습니다.",
     geminiNote: "합의는 Gemini가 작성합니다. 다른 모델만 쓰더라도 Gemini 키를 넣어 주세요.",
@@ -340,7 +352,7 @@ const KEY_LABELS: Record<Provider, { en: string; ko: string }> = {
   gpt: { en: "GPT API key", ko: "GPT API 키" },
 }
 
-function HomeKeyStrip({ locale }: { locale: Locale }) {
+function HomeKeyStrip({ locale, onCodeAccepted }: { locale: Locale; onCodeAccepted?: () => void }) {
   const { status } = useSession()
   const anonymous = shouldUseClientKeys(authEnabled(), status)
   const t = byokCopy[locale]
@@ -364,8 +376,28 @@ function HomeKeyStrip({ locale }: { locale: Locale }) {
   })
   const [visible, setVisible] = useState<Partial<Record<Provider, boolean>>>({})
   const [saved, setSaved] = useState(false)
+  const [code, setCode] = useState("")
+  const [codeVisible, setCodeVisible] = useState(false)
+  const [codeChecking, setCodeChecking] = useState(false)
+  const [codeError, setCodeError] = useState<string | null>(null)
 
   if (!anonymous) return null
+
+  const handleUseCode = async () => {
+    if (codeChecking || !code.trim()) return
+    setCodeChecking(true)
+    setCodeError(null)
+    const result = await checkAccessCode(code)
+    setCodeChecking(false)
+    if (result !== "ok") {
+      setCodeError(accessCodeCopy[locale][result])
+      return
+    }
+    setAccessCode(code)
+    setCode("")
+    setOpen(false)
+    onCodeAccepted?.()
+  }
 
   const handleSave = () => {
     for (const provider of USER_API_KEY_PROVIDERS) {
@@ -399,6 +431,57 @@ function HomeKeyStrip({ locale }: { locale: Locale }) {
       </button>
       {open && (
         <div className="mt-2 rounded-xl border border-zinc-200/80 dark:border-zinc-800/80 bg-white/80 dark:bg-zinc-900/60 p-4 space-y-3">
+          <p className="text-[13px] font-medium text-zinc-800 dark:text-zinc-100">{t.codeTitle}</p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              handleUseCode()
+            }}
+            className="flex gap-2"
+          >
+            <div
+              className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-3 py-2 ${codeError ? "border-red-400" : "border-zinc-200 dark:border-zinc-800"}`}
+            >
+              <input
+                type={codeVisible ? "text" : "password"}
+                value={code}
+                onChange={(e) => {
+                  setCode(e.target.value)
+                  setCodeError(null)
+                }}
+                aria-label={t.code}
+                aria-invalid={Boolean(codeError)}
+                placeholder={getAccessCode() ? `${t.code} (${t.saved.toLowerCase()})` : t.code}
+                autoComplete="off"
+                className="min-w-0 flex-1 bg-transparent border-none p-0 text-[13px] text-zinc-800 dark:text-zinc-100 focus:outline-none placeholder:text-zinc-400"
+              />
+              <button
+                type="button"
+                onClick={() => setCodeVisible((v) => !v)}
+                className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                aria-label={codeVisible ? t.hideKey : t.showKey}
+              >
+                {codeVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+            <button
+              type="submit"
+              disabled={codeChecking || !code.trim()}
+              className="shrink-0 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[12px] font-medium px-4 hover:opacity-90 transition-opacity disabled:opacity-50"
+            >
+              {codeChecking ? "..." : t.useCode}
+            </button>
+          </form>
+          {codeError && (
+            <p role="alert" className="text-[12px] text-red-500 dark:text-red-400">
+              {codeError}
+            </p>
+          )}
+          <div className="flex items-center gap-3 py-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+            <span className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />
+            {t.or}
+            <span className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />
+          </div>
           <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
             {t.storage}
           </p>
@@ -485,9 +568,11 @@ function HomeDemo({ locale }: { locale: Locale }) {
 export default function WelcomeHero({
   locale,
   onSuggestionClick,
+  onCodeAccepted,
 }: {
   locale: Locale
   onSuggestionClick: (text: string) => void
+  onCodeAccepted?: () => void
 }) {
   const t = translations[locale]
   const s = suggestions[locale]
@@ -585,7 +670,7 @@ export default function WelcomeHero({
           </motion.div>
         )}
 
-        <HomeKeyStrip locale={locale} />
+        <HomeKeyStrip locale={locale} onCodeAccepted={onCodeAccepted} />
 
         {/* -- Model badges -- */}
         <motion.div

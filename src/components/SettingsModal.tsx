@@ -9,7 +9,6 @@ import {
   Key,
   Settings,
   Globe,
-  CheckCircle2,
   Star,
   Heart,
   Eye,
@@ -32,6 +31,8 @@ import {
   setClientKey,
   clearClientKey,
   shouldUseClientKeys,
+  accessCodeCopy,
+  checkAccessCode,
   getAccessCode,
   setAccessCode,
 } from "@/lib/client-api-keys"
@@ -355,6 +356,7 @@ type Tab = "account" | "preferences"
 export default function SettingsModal({
   isOpen,
   onClose,
+  onSaved,
   locale,
   onToggleLocale,
   activeModels,
@@ -366,6 +368,7 @@ export default function SettingsModal({
 }: {
   isOpen: boolean
   onClose: () => void
+  onSaved: (message: string) => void
   locale: Locale
   onToggleLocale: () => void
   activeModels: Provider[]
@@ -387,7 +390,7 @@ export default function SettingsModal({
   const [keyError, setKeyError] = useState<string | null>(null)
   const [keySaving, setKeySaving] = useState(false)
   const [visibleKeys, setVisibleKeys] = useState<Record<string, boolean>>({})
-  const [saved, setSaved] = useState(false)
+  const [codeError, setCodeError] = useState<string | null>(null)
   const [accessCodeValue, setAccessCodeValue] = useState("")
   const [accessCodeVisible, setAccessCodeVisible] = useState(false)
   const [freeDebate, setFreeDebate] = useState<{ remaining: number; active: boolean } | null>(null)
@@ -405,6 +408,7 @@ export default function SettingsModal({
     setKeys(createEmptyKeys())
     setTouchedKeys(createEmptyKeyStatus())
     setAccessCodeValue(getAccessCode())
+    setCodeError(null)
     setFreeDebate(null)
   }, [isOpen])
 
@@ -464,6 +468,20 @@ export default function SettingsModal({
     if (keySaving) return
     setKeySaving(true)
     setKeyError(null)
+    setCodeError(null)
+
+    // An old saved code must not stop someone from saving their own key.
+    const code = accessCodeValue.trim()
+    const codeIsNew = code !== "" && code !== getAccessCode()
+    if (codeIsNew || (code && !Object.values(touchedKeys).some(Boolean))) {
+      const result = await checkAccessCode(accessCodeValue)
+      if (result !== "ok") {
+        setCodeError(accessCodeCopy[locale][result])
+        setKeySaving(false)
+        return
+      }
+    }
+    const savedMessage = codeIsNew ? accessCodeCopy[locale].accepted : t.saved
 
     const keysToSave = ALL_MODELS.reduce(
       (acc, provider) => {
@@ -489,9 +507,8 @@ export default function SettingsModal({
       setKeyStatus(getClientKeyStatus())
       setKeys(createEmptyKeys())
       setTouchedKeys(createEmptyKeyStatus())
-      setSaved(true)
-      setTimeout(() => setSaved(false), 2000)
       setKeySaving(false)
+      onSaved(savedMessage)
       return
     }
 
@@ -516,8 +533,7 @@ export default function SettingsModal({
       setKeyStatus(next)
       setKeys(createEmptyKeys())
       setTouchedKeys(createEmptyKeyStatus())
-      setSaved(true)
-      setTimeout(() => setSaved(false), 2000)
+      onSaved(savedMessage)
     } catch {
       setKeyError(t.keySaveError)
     } finally {
@@ -607,7 +623,7 @@ export default function SettingsModal({
           {/* Content */}
           <div
             ref={scrollRef}
-            className="flex-1 p-5 sm:p-7 overflow-y-auto overflow-x-hidden relative"
+            className="flex-1 p-5 sm:p-7 overflow-y-auto overflow-x-hidden relative thin-scrollbar"
           >
             <button
               onClick={onClose}
@@ -696,14 +712,22 @@ export default function SettingsModal({
                       )
                     })}
                   </div>
-                  <div className="flex items-center gap-3 px-3.5 py-2.5 bg-card border border-border rounded-xl focus-within:border-ring transition-colors">
+                  <div
+                    className={cn(
+                      "flex items-center gap-3 px-3.5 py-2.5 bg-card border rounded-xl focus-within:border-ring transition-colors",
+                      codeError ? "border-red-400" : "border-border"
+                    )}
+                  >
                     <div className="shrink-0 text-muted-foreground">
                       <Key className="w-4 h-4" />
                     </div>
                     <input
                       type={accessCodeVisible ? "text" : "password"}
                       value={accessCodeValue}
-                      onChange={(e) => setAccessCodeValue(e.target.value)}
+                      onChange={(e) => {
+                        setAccessCodeValue(e.target.value)
+                        setCodeError(null)
+                      }}
                       onKeyDown={handleSaveOnEnter}
                       placeholder={t.accessCode}
                       aria-label={t.accessCode}
@@ -720,6 +744,11 @@ export default function SettingsModal({
                       )}
                     </button>
                   </div>
+                  {codeError && (
+                    <p role="alert" className="text-[12px] text-red-400 px-1">
+                      {codeError}
+                    </p>
+                  )}
                   <p className="text-[10px] text-muted-foreground/70 leading-relaxed px-1">
                     {t.accessCodeDesc}
                   </p>
@@ -730,8 +759,7 @@ export default function SettingsModal({
                       disabled={keySaving}
                       className="px-4 py-2 bg-primary text-primary-foreground text-[12px] font-medium rounded-lg hover:opacity-90 transition-all active:scale-[0.98] flex items-center gap-2 shadow-sm disabled:opacity-60"
                     >
-                      {saved ? <CheckCircle2 className="w-3.5 h-3.5" /> : null}
-                      {saved ? t.saved : keySaving ? "..." : t.save}
+                      {keySaving ? "..." : t.save}
                     </button>
                   </div>
                 </div>

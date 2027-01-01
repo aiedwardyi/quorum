@@ -75,3 +75,34 @@ export function setAccessCode(code: string): void {
   if (code.trim()) localStorage.setItem(ACCESS_CODE_KEY, code.trim())
   else localStorage.removeItem(ACCESS_CODE_KEY)
 }
+
+/** Asks the server before a code is saved, so a typo never shows as saved. */
+export async function checkAccessCode(code: string): Promise<"ok" | "wrong" | "locked" | "error"> {
+  try {
+    const res = await fetch("/api/access-code", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: code.trim() }),
+    })
+    if (res.ok) return "ok"
+    if (res.status === 403) return "wrong"
+    return res.status === 429 ? "locked" : "error"
+  } catch {
+    return "error"
+  }
+}
+
+export const accessCodeCopy = {
+  en: {
+    accepted: "Code works, you're all set.",
+    wrong: "That code didn't work. Check it and try again.",
+    locked: "Too many tries. Wait 15 minutes, then try again.",
+    error: "Couldn't check the code. Try again.",
+  },
+  ko: {
+    accepted: "코드가 확인됐어요. 바로 시작하세요.",
+    wrong: "코드가 맞지 않아요. 다시 확인해 주세요.",
+    locked: "시도가 너무 많았어요. 15분 뒤에 다시 시도해 주세요.",
+    error: "코드를 확인하지 못했어요. 다시 시도해 주세요.",
+  },
+}

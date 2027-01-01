@@ -170,7 +170,7 @@ npm run dev
 
 ## Sharing Your Deployment
 
-Set `REQUIRE_USER_API_KEYS=true`, `ACCESS_CODES=code-one,code-two`, and your server-side provider keys, then hand a code to a friend. They enter it once in **Settings > Access code** and debate on your deployment's keys - no API keys, no account. Codes only gate enforced deployments: without `REQUIRE_USER_API_KEYS=true`, your server keys serve every visitor. Rotate or revoke by editing the env var and redeploying; set spend limits on your provider dashboards.
+Set `REQUIRE_USER_API_KEYS=true`, `ACCESS_CODES=code-one,code-two`, and your server-side provider keys, then hand a code to a friend. They enter it once on the home page or in **Settings > Access code** and debate on your deployment's keys - no API keys, no account. Codes only gate enforced deployments: without `REQUIRE_USER_API_KEYS=true`, your server keys serve every visitor. Ten different wrong codes lock a visitor out for up to 15 minutes; this needs `DATABASE_URL` and a proxy that sets `X-Forwarded-For` the way Amplify does, so still pick long random codes. Rotate or revoke by editing the env var and redeploying; set spend limits on your provider dashboards.
 
 ### Free debate after Google login
 
