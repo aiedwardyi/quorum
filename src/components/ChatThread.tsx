@@ -17,6 +17,7 @@ export default function ChatThread({
   thinkHard = false,
   onSendMessage,
   onNewDiscussion,
+  onCodeAccepted,
 }: {
   messages: Message[]
   typingModels?: Provider[]
@@ -26,6 +27,7 @@ export default function ChatThread({
   thinkHard?: boolean
   onSendMessage: (text: string) => void
   onNewDiscussion?: () => void
+  onCodeAccepted?: () => void
 }) {
   const bottomRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -179,7 +181,11 @@ export default function ChatThread({
   if (messages.length === 0 && !(typingModels && typingModels.length > 0)) {
     return (
       <div className="w-full">
-        <WelcomeHero locale={locale} onSuggestionClick={onSendMessage} />
+        <WelcomeHero
+          locale={locale}
+          onSuggestionClick={onSendMessage}
+          onCodeAccepted={onCodeAccepted}
+        />
       </div>
     )
   }

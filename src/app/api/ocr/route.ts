@@ -10,6 +10,7 @@ import {
   vertexThinking,
   withGeminiFallback,
 } from "@/lib/providers/gemini"
+import { admittedAccessCode } from "@/lib/access-code"
 import { logHostUsage, type UsageSink } from "@/lib/host-cost"
 import { resolveUserProviderApiKey } from "@/lib/server-provider-keys"
 import { redactSecrets } from "@/lib/redact-secrets"
@@ -88,7 +89,7 @@ export async function POST(req: NextRequest) {
       "gemini",
       "ocr",
       typeof userApiKey === "string" ? userApiKey : undefined,
-      typeof accessCode === "string" ? accessCode : undefined,
+      await admittedAccessCode(req.headers, { accessCode }, userApiKey),
       { units: images.length }
     )
     if (blockedResponse) return blockedResponse

@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import type { Message, Locale, ResponseLength, Provider } from "@/types"
 import { SchemaType, type ResponseSchema } from "@google-cloud/vertexai"
+import { admittedAccessCode } from "@/lib/access-code"
 import { validateVerdictResult } from "@/lib/validate-verdict"
 import { getVerdictPrompt, getVerdictSourcesBlock } from "@/lib/verdict-prompt"
 import { sanitizeSources } from "@/lib/web-sources"
@@ -255,7 +256,7 @@ export async function POST(req: NextRequest) {
       ...(thinkHard ? GEMINI_LIGHT_THINKING : GEMINI_NO_THINKING),
     }
 
-    const requestAccessCode = typeof body.accessCode === "string" ? body.accessCode : undefined
+    const requestAccessCode = await admittedAccessCode(req.headers, body)
     const bodyKeys = parseBodyKeys(body as Record<string, unknown>)
     const order = buildConsensusProviderOrder(body.preferredProviders)
     const { candidates: resolved, lookupFailed } = await resolveConsensusCandidates(

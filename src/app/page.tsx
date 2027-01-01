@@ -21,10 +21,15 @@ import ChatHeader, { leaveDebateStrings } from "@/components/Header"
 import ConfirmDialog from "@/components/ConfirmDialog"
 import dynamic from "next/dynamic"
 const SettingsModal = dynamic(() => import("@/components/SettingsModal"), { ssr: false })
-import { ChevronDown, KeyRound, X } from "lucide-react"
+import { CheckCircle2, ChevronDown, KeyRound, X } from "lucide-react"
 import { useThreadPersistence } from "@/hooks/useThreadPersistence"
 import { getApiKeyPromptMessage } from "@/lib/api-key-errors"
-import { shouldUseClientKeys, isSessionResolving, isFirstRunKeyless } from "@/lib/client-api-keys"
+import {
+  accessCodeCopy,
+  shouldUseClientKeys,
+  isSessionResolving,
+  isFirstRunKeyless,
+} from "@/lib/client-api-keys"
 import { authEnabled } from "@/lib/deploy-config"
 import { THINK_HARD_STORAGE_KEY, parseStoredThinkHard } from "@/lib/think-hard"
 import { threadTitle } from "@/lib/message-attachments"
@@ -51,8 +56,10 @@ function ChatPageContent() {
   const [isLoadingThread, setIsLoadingThread] = useState(false)
   const [fileWarning, setFileWarning] = useState<string | null>(null)
   const [apiKeyToastProvider, setApiKeyToastProvider] = useState<Provider | null>(null)
+  const [savedToast, setSavedToast] = useState<string | null>(null)
 
   const handleApiKeyRequired = useCallback((provider: Provider) => {
+    setSavedToast(null)
     setApiKeyToastProvider(provider)
   }, [])
 
@@ -95,6 +102,17 @@ function ChatPageContent() {
     const timer = setTimeout(() => setApiKeyToastProvider(null), 8000)
     return () => clearTimeout(timer)
   }, [apiKeyToastProvider])
+
+  useEffect(() => {
+    if (!savedToast) return
+    const timer = setTimeout(() => setSavedToast(null), 4000)
+    return () => clearTimeout(timer)
+  }, [savedToast])
+
+  const handleSaved = useCallback((message: string) => {
+    setApiKeyToastProvider(null)
+    setSavedToast(message)
+  }, [])
 
   // Warn before browser back/refresh/tab close during active debate
   const [showBackConfirm, setShowBackConfirm] = useState(false)
@@ -573,6 +591,10 @@ function ChatPageContent() {
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
+        onSaved={(message) => {
+          setIsSettingsOpen(false)
+          handleSaved(message)
+        }}
         locale={locale}
         onToggleLocale={toggleLocale}
         activeModels={state.activeModels}
@@ -612,6 +634,7 @@ function ChatPageContent() {
             thinkHard={thinkHard}
             onSendMessage={(text) => handleDirectSend(text, "all")}
             onNewDiscussion={handleNewDebate}
+            onCodeAccepted={() => handleSaved(accessCodeCopy[locale].accepted)}
           />
         )}
       </main>
@@ -653,6 +676,17 @@ function ChatPageContent() {
           onNewDiscussion={state.messages.length > 0 ? handleNewDebate : undefined}
         />
       </div>
+
+      {savedToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute left-1/2 bottom-28 sm:bottom-32 z-40 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-popover px-4 py-3 text-sm text-popover-foreground shadow-lg"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+          {savedToast}
+        </div>
+      )}
 
       {apiKeyToastProvider && (
         <div
